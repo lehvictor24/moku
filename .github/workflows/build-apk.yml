@@ -7,15 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# ── Shared setup ──────────────────────────────────────────────────────────────
-# Both jobs reuse the same checkout + JDK + Gradle steps via a composite or
-# just duplicate the three cheap steps. We duplicate for clarity.
-
 jobs:
 
   # ── Preview (debug) ─────────────────────────────────────────────────────────
   # Runs on every push / PR. No secrets required.
-  # Produces an APK that can be sideloaded for quick testing.
   preview:
     name: Preview APK (debug)
     runs-on: ubuntu-latest
@@ -30,16 +25,16 @@ jobs:
           java-version: "17"
           distribution: temurin
 
+      # gradle-version: "wrapper" reads the version from gradle-wrapper.properties
+      # and downloads Gradle directly — no gradle-wrapper.jar required.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
+          gradle-version: "wrapper"
           cache-read-only: false
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
       - name: Build debug APK
-        run: ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
 
       - name: Upload preview APK
         uses: actions/upload-artifact@v4
@@ -62,11 +57,10 @@ jobs:
           echo "| Commit | \`$SHORT\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Branch | \`${{ github.ref_name }}\` |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "> Debug APK — signed with the auto-generated debug key. Install via adb or \"Unknown sources\"." >> $GITHUB_STEP_SUMMARY
+          echo "> Debug APK — signed with the auto-generated debug key. Install via adb or Unknown sources." >> $GITHUB_STEP_SUMMARY
 
   # ── Release (signed) ────────────────────────────────────────────────────────
-  # Runs on pushes to main and on manual dispatch only.
-  # Requires the four signing secrets to be configured.
+  # Runs on push to main and manual dispatch only. Requires signing secrets.
   release:
     name: Release APK (signed)
     runs-on: ubuntu-latest
@@ -85,10 +79,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
+          gradle-version: "wrapper"
           cache-read-only: false
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
 
       - name: Decode keystore
         env:
@@ -102,7 +94,7 @@ jobs:
           SIGNING_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
