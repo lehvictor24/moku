@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.data.VolumeMeta
 import com.mokuro.reader.model.Bookmark
@@ -42,7 +43,6 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
     val toastMessage = MutableLiveData<String?>(null)
 
     private var volumeId: String = ""
-    private var enVolumeId: String? = null
     private var meta: VolumeMeta? = null
     private var anchors: List<SyncAnchor> = emptyList()
 
@@ -65,12 +65,16 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
             currentPage.value = startPage
             currentLang.value = Lang.JP
 
-            // Load EN volume if paired
-            enVolumeId = metaData.pairedEnId
-            if (metaData.pairedEnId != null) {
-                val enVol = db.volumeDao().getById(metaData.pairedEnId)
-                if (enVol != null) {
-                    enPages.value = deserializePages(enVol.pagesJson)
+            // Load EN pages from all paired EN volumes (concatenated in order)
+            val enIds = parsePairedEnIds(metaData.pairedEnId)
+            if (enIds.isNotEmpty()) {
+                val allEnPages = mutableListOf<MangaPage>()
+                for (enId in enIds) {
+                    val enVol = db.volumeDao().getById(enId)
+                    if (enVol != null) allEnPages.addAll(deserializePages(enVol.pagesJson))
+                }
+                if (allEnPages.isNotEmpty()) {
+                    enPages.value = allEnPages
                     hasEnVolume.value = true
                 }
             }
@@ -186,6 +190,14 @@ class ReaderViewModel(app: Application) : AndroidViewModel(app) {
         enPages.value?.getOrNull(currentEnPage)
 
     fun getCurrentAnchors(): List<SyncAnchor> = anchors
+
+    private fun parsePairedEnIds(raw: String?): List<String> {
+        raw ?: return emptyList()
+        return if (raw.startsWith("[")) {
+            try { gson.fromJson(raw, object : TypeToken<List<String>>() {}.type) }
+            catch (_: Exception) { emptyList() }
+        } else listOf(raw)
+    }
 
     private fun deserializePages(json: String): List<MangaPage> =
         try { gson.fromJson(json, Array<MangaPage>::class.java)?.toList() ?: emptyList() }

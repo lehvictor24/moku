@@ -1,12 +1,16 @@
 package com.mokuro.reader.util
 
+import android.content.Context
 import com.google.gson.JsonParser
 import com.mokuro.reader.model.DictEntry
 import com.mokuro.reader.model.Meaning
+import java.io.File
 
 object Dictionary {
     private val miniDict: Map<String, DictEntry> = buildMiniDict()
     private var index: Map<String, DictEntry> = miniDict
+
+    private const val CACHE_FILE = "jmdict_cache.json"
 
     fun init() {
         index = miniDict
@@ -15,6 +19,28 @@ object Dictionary {
     fun lookup(word: String): DictEntry? = index[word]
 
     fun entryCount(): Int = index.size
+
+    /** Load the JMdict JSON saved from a previous session. Returns true if successful. */
+    fun loadFromFile(context: Context): Boolean {
+        return try {
+            val file = File(context.filesDir, CACHE_FILE)
+            if (!file.exists()) return false
+            loadJmdict(file.readText()) > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Persist the raw JSON so it survives app restarts. */
+    fun saveToFile(context: Context, jsonString: String) {
+        try {
+            File(context.filesDir, CACHE_FILE).writeText(jsonString)
+        } catch (_: Exception) {}
+    }
+
+    /** True if a persisted JMdict file exists. */
+    fun hasCachedFile(context: Context): Boolean =
+        File(context.filesDir, CACHE_FILE).exists()
 
     /** Greedy longest-match tokenizer. Returns list of (text, hasEntry). */
     fun tokenize(text: String): List<Pair<String, Boolean>> {

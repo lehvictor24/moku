@@ -123,6 +123,22 @@ class LibraryFragment : Fragment() {
                 vm.toastMessage.value = null
             }
         }
+
+        updateJmdictStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateJmdictStatus()
+    }
+
+    private fun updateJmdictStatus() {
+        if (_binding == null) return
+        val count = Dictionary.entryCount()
+        binding.tvJmdictStatus.text = if (count > 20)
+            "JMdict · ${"%,d".format(count)} entries"
+        else
+            "Mini dict (${count} words)"
     }
 
     private fun updateImportButton() {
@@ -146,19 +162,25 @@ class LibraryFragment : Fragment() {
     }
 
     private fun showPairPicker(jpId: String) {
-        val candidates = vm.volumes.value?.filter { it.id != jpId } ?: return
+        val allItems = vm.volumes.value ?: return
+        val currentItem = allItems.find { it.id == jpId } ?: return
+        val candidates = allItems.filter { it.id != jpId && it.isEnglish }
+
         if (candidates.isEmpty()) {
-            Toast.makeText(requireContext(), "Import the EN volume first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(requireContext(), "Import EN chapter folder(s) first", Toast.LENGTH_SHORT).show()
             return
         }
-        if (candidates.size == 1) {
-            vm.pairEn(jpId, candidates[0].id)
-            return
-        }
+
         val names = candidates.map { "${it.title} ${it.volume}".trim() }.toTypedArray()
+        val checked = BooleanArray(candidates.size) { i -> candidates[i].id in currentItem.pairedEnIds }
+
         AlertDialog.Builder(requireContext())
-            .setTitle("Select EN volume to pair")
-            .setItems(names) { _, i -> vm.pairEn(jpId, candidates[i].id) }
+            .setTitle("Select EN chapters to pair")
+            .setMultiChoiceItems(names, checked) { _, i, isChecked -> checked[i] = isChecked }
+            .setPositiveButton("Pair") { _, _ ->
+                val selected = candidates.filterIndexed { i, _ -> checked[i] }.map { it.id }
+                vm.pairEn(jpId, selected)
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
@@ -170,12 +192,16 @@ class LibraryFragment : Fragment() {
                 try {
                     val text = requireContext().contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.readText() ?: return@withContext 0
-                    Dictionary.loadJmdict(text)
+                    val cnt = Dictionary.loadJmdict(text)
+                    if (cnt > 0) Dictionary.saveToFile(requireContext(), text)
+                    cnt
                 } catch (_: Exception) { 0 }
             }
-            binding.tvJmdictStatus.text = if (count > 0)
-                "JMdict loaded · ${"%,d".format(count)} entries"
-            else "JMdict load failed"
+            if (_binding != null) {
+                binding.tvJmdictStatus.text = if (count > 0)
+                    "JMdict · ${"%,d".format(count)} entries"
+                else "JMdict load failed"
+            }
         }
     }
 

@@ -7,20 +7,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.data.Volume
 import com.mokuro.reader.data.VolumeMeta
+import com.mokuro.reader.model.Bookmark
 import com.mokuro.reader.model.MangaPage
 import com.mokuro.reader.model.SyncAnchor
-import com.mokuro.reader.model.TextBlock
 import com.mokuro.reader.model.VolumeListItem
-import com.mokuro.reader.model.Bookmark
 import com.mokuro.reader.util.ImageStorage
 import com.mokuro.reader.util.MokuroParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.InputStream
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -45,10 +44,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val pages = deserializePages(v.pagesJson)
                 val anchors = deserializeAnchors(meta?.syncAnchorsJson ?: "[]")
                 val bookmarks = deserializeBookmarks(meta?.bookmarksJson ?: "[]")
-                val pairedEnId = meta?.pairedEnId
-                val pairedEnTitle = pairedEnId?.let { eid ->
-                    vols.find { it.id == eid }?.title
-                }
+                val pairedEnIds = parsePairedEnIds(meta?.pairedEnId)
+                val pairedEnTitles = pairedEnIds.mapNotNull { eid -> vols.find { it.id == eid }?.title }
                 VolumeListItem(
                     id = v.id,
                     title = v.title,
@@ -57,8 +54,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     pageCount = pages.size,
                     lastPage = meta?.lastPage ?: 0,
                     bookmarks = bookmarks,
-                    pairedEnId = pairedEnId,
-                    pairedEnTitle = pairedEnTitle,
+                    isEnglish = v.isEnglish,
+                    pairedEnIds = pairedEnIds,
+                    pairedEnTitles = pairedEnTitles,
                     syncAnchors = anchors
                 )
             }
@@ -85,8 +83,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     items.add(enEntry)
                     // Auto-pair
                     val meta = db.metaDao().getById(jpEntry.id)!!
-                    db.metaDao().insert(meta.copy(pairedEnId = enEntry.id))
-                    val updatedJp = jpEntry.copy(pairedEnId = enEntry.id, pairedEnTitle = enEntry.title)
+                    val enIds = listOf(enEntry.id)
+                    db.metaDao().insert(meta.copy(pairedEnId = gson.toJson(enIds)))
+                    val updatedJp = jpEntry.copy(
+                        pairedEnIds = enIds,
+                        pairedEnTitles = listOf(enEntry.title)
+                    )
                     items[items.indexOfFirst { it.id == jpEntry.id }] = updatedJp
                     toastMessage.value = "JP + EN imported and paired"
                 } else {
@@ -131,30 +133,27 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun pairEn(jpId: String, enId: String) {
+    /** Set the full list of EN volumes paired to a JP volume. Pass empty list to unpair all. */
+    fun pairEn(jpId: String, enIds: List<String>) {
         viewModelScope.launch {
             val meta = db.metaDao().getById(jpId) ?: VolumeMeta(jpId)
-            db.metaDao().insert(meta.copy(pairedEnId = enId, syncAnchorsJson = "[]"))
+            val idsJson = if (enIds.isEmpty()) null else gson.toJson(enIds)
+            db.metaDao().insert(meta.copy(pairedEnId = idsJson, syncAnchorsJson = "[]"))
             val vols = volumes.value?.toMutableList() ?: return@launch
-            val enTitle = vols.find { it.id == enId }?.title
+            val enTitles = enIds.mapNotNull { eid -> vols.find { it.id == eid }?.title }
             val idx = vols.indexOfFirst { it.id == jpId }
-            if (idx >= 0) vols[idx] = vols[idx].copy(pairedEnId = enId, pairedEnTitle = enTitle, syncAnchors = emptyList())
+            if (idx >= 0) vols[idx] = vols[idx].copy(
+                pairedEnIds = enIds,
+                pairedEnTitles = enTitles,
+                syncAnchors = emptyList()
+            )
             volumes.value = vols
-            toastMessage.value = "EN volume paired"
+            toastMessage.value = if (enIds.isEmpty()) "EN unpaired"
+                                  else "${enIds.size} EN vol${if (enIds.size != 1) "s" else ""} paired"
         }
     }
 
-    fun unpairEn(jpId: String) {
-        viewModelScope.launch {
-            val meta = db.metaDao().getById(jpId) ?: return@launch
-            db.metaDao().insert(meta.copy(pairedEnId = null, syncAnchorsJson = "[]"))
-            val vols = volumes.value?.toMutableList() ?: return@launch
-            val idx = vols.indexOfFirst { it.id == jpId }
-            if (idx >= 0) vols[idx] = vols[idx].copy(pairedEnId = null, pairedEnTitle = null, syncAnchors = emptyList())
-            volumes.value = vols
-            toastMessage.value = "EN volume unpaired"
-        }
-    }
+    fun unpairEn(jpId: String) = pairEn(jpId, emptyList())
 
     // ── Internal import helpers ───────────────────────────────────────────────
 
@@ -196,7 +195,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             id = id, title = parsed.title, volume = parsed.volume,
             coverPath = pages.firstOrNull()?.imgFilePath,
             pageCount = pages.size, lastPage = 0,
-            bookmarks = emptyList(), pairedEnId = null, pairedEnTitle = null,
+            bookmarks = emptyList(), isEnglish = false,
+            pairedEnIds = emptyList(), pairedEnTitles = emptyList(),
             syncAnchors = emptyList()
         )
     }
@@ -226,12 +226,29 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             id = id, title = folderName, volume = "(EN)",
             coverPath = pages.firstOrNull()?.imgFilePath,
             pageCount = pages.size, lastPage = 0,
-            bookmarks = emptyList(), pairedEnId = null, pairedEnTitle = null,
+            bookmarks = emptyList(), isEnglish = true,
+            pairedEnIds = emptyList(), pairedEnTitles = emptyList(),
             syncAnchors = emptyList()
         )
     }
 
-    // ── JSON helpers ──────────────────────────────────────────────────────────
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /**
+     * Parse `pairedEnId` column which stores either:
+     *  - null → no EN paired
+     *  - a plain ID string (legacy) → treat as single-element list
+     *  - a JSON array string → list of IDs
+     */
+    fun parsePairedEnIds(raw: String?): List<String> {
+        raw ?: return emptyList()
+        return if (raw.startsWith("[")) {
+            try { gson.fromJson(raw, object : TypeToken<List<String>>() {}.type) }
+            catch (_: Exception) { emptyList() }
+        } else {
+            listOf(raw)
+        }
+    }
 
     private fun deserializePages(json: String): List<MangaPage> =
         try { gson.fromJson(json, Array<MangaPage>::class.java)?.toList() ?: emptyList() }

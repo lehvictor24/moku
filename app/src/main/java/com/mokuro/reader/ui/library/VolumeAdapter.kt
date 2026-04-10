@@ -38,10 +38,13 @@ class VolumeAdapter(
             binding.tvBmBadge.visibility = if (item.bookmarks.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE
             binding.tvBmBadge.text = "🔖 ${item.bookmarks.size}"
 
-            binding.tvEnBadge.visibility = if (item.pairedEnId != null) android.view.View.VISIBLE else android.view.View.GONE
+            binding.tvEnBadge.visibility = if (item.pairedEnIds.isNotEmpty()) android.view.View.VISIBLE else android.view.View.GONE
 
-            if (item.pairedEnId != null) {
-                binding.btnPairEn.text = "EN: ${item.pairedEnTitle ?: "?"}"
+            if (item.pairedEnIds.isNotEmpty()) {
+                binding.btnPairEn.text = if (item.pairedEnIds.size == 1)
+                    "EN: ${item.pairedEnTitles.firstOrNull() ?: "?"}"
+                else
+                    "EN: ${item.pairedEnIds.size} chapters"
                 binding.btnUnpairEn.visibility = android.view.View.VISIBLE
             } else {
                 binding.btnPairEn.text = "+ Pair EN"

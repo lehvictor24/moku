@@ -50,7 +50,8 @@ data class VolumeListItem(
     val pageCount: Int,
     val lastPage: Int,
     val bookmarks: List<Bookmark>,
-    val pairedEnId: String?,
-    val pairedEnTitle: String?,
+    val isEnglish: Boolean,
+    val pairedEnIds: List<String>,
+    val pairedEnTitles: List<String>,
     val syncAnchors: List<SyncAnchor>
 )

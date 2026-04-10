@@ -66,12 +66,17 @@ class SyncEditorViewModel(app: Application) : AndroidViewModel(app) {
             } else emptyList()
 
             val meta = db.metaDao().getById(volumeId)
-            if (meta?.pairedEnId != null) {
-                val enVol = db.volumeDao().getById(meta.pairedEnId)
-                enPagePaths = if (enVol != null) {
-                    val pages: List<MangaPage> = gson.fromJson(enVol.pagesJson, pageType)
-                    pages.map { it.imgFilePath }
-                } else emptyList()
+            val enIds = parsePairedEnIds(meta?.pairedEnId)
+            if (enIds.isNotEmpty()) {
+                val combined = mutableListOf<String?>()
+                for (enId in enIds) {
+                    val enVol = db.volumeDao().getById(enId)
+                    if (enVol != null) {
+                        val pages: List<MangaPage> = gson.fromJson(enVol.pagesJson, pageType)
+                        combined.addAll(pages.map { it.imgFilePath })
+                    }
+                }
+                enPagePaths = combined
             }
 
             // Trigger initial preview using current page inputs
@@ -121,6 +126,14 @@ class SyncEditorViewModel(app: Application) : AndroidViewModel(app) {
     fun resolveCurrentPreview(jpOneBased: Int): SyncResult {
         val anchors = workingAnchors.value ?: emptyList()
         return SyncResolver.resolve(jpOneBased - 1, anchors)
+    }
+
+    private fun parsePairedEnIds(raw: String?): List<String> {
+        raw ?: return emptyList()
+        return if (raw.startsWith("[")) {
+            try { gson.fromJson(raw, object : TypeToken<List<String>>() {}.type) }
+            catch (_: Exception) { emptyList() }
+        } else listOf(raw)
     }
 
     private fun updatePreview() {

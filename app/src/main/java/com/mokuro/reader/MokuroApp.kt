@@ -10,5 +10,8 @@ class MokuroApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Dictionary.init()
+        // Restore JMdict from last session in the background
+        val ctx = applicationContext
+        Thread { Dictionary.loadFromFile(ctx) }.start()
     }
 }
