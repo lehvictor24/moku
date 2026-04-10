@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/nav_graph"
+    app:startDestination="@id/libraryFragment">
+
+    <fragment
+        android:id="@+id/libraryFragment"
+        android:name="com.mokuro.reader.ui.library.LibraryFragment"
+        android:label="Library"
+        tools:layout="@layout/fragment_library">
+        <action
+            android:id="@+id/action_library_to_reader"
+            app:destination="@id/readerFragment"
+            app:enterAnim="@anim/slide_in_right"
+            app:exitAnim="@anim/slide_out_left"
+            app:popEnterAnim="@anim/slide_in_left"
+            app:popExitAnim="@anim/slide_out_right" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/readerFragment"
+        android:name="com.mokuro.reader.ui.reader.ReaderFragment"
+        android:label="Reader"
+        tools:layout="@layout/fragment_reader">
+        <argument
+            android:name="volumeId"
+            app:argType="string" />
+        <action
+            android:id="@+id/action_reader_to_sync"
+            app:destination="@id/syncEditorFragment"
+            app:enterAnim="@anim/slide_in_right"
+            app:exitAnim="@anim/slide_out_left"
+            app:popEnterAnim="@anim/slide_in_left"
+            app:popExitAnim="@anim/slide_out_right" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/syncEditorFragment"
+        android:name="com.mokuro.reader.ui.sync.SyncEditorFragment"
+        android:label="Sync Editor"
+        tools:layout="@layout/fragment_sync_editor">
+        <argument android:name="volumeId"    app:argType="string" />
+        <argument android:name="currentPage" app:argType="integer" android:defaultValue="0" />
+        <argument android:name="anchorsJson" app:argType="string"  android:defaultValue="[]" />
+        <argument android:name="jpPageCount" app:argType="integer" android:defaultValue="0" />
+        <argument android:name="enPageCount" app:argType="integer" android:defaultValue="0" />
+    </fragment>
+
+</navigation>

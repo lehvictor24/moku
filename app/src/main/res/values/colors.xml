@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme palette matching the HTML reader -->
+    <color name="bg">#07090f</color>
+    <color name="surface">#0d1117</color>
+    <color name="surface2">#111827</color>
+    <color name="accent">#4f8ef7</color>
+    <color name="accent2">#c084fc</color>
+    <color name="accent3">#34d399</color>
+    <color name="accent4">#f59e0b</color>
+    <color name="text_primary">#e2eaf5</color>
+    <color name="text_dim">#6b7d99</color>
+    <color name="border">#1e2840</color>
+</resources>

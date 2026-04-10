@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Simple book/scroll icon for Moku Reader -->
+    <path
+        android:fillColor="#4f8ef7"
+        android:pathData="M30,20 L78,20 Q82,20 82,24 L82,84 Q82,88 78,88 L30,88 Q26,88 26,84 L26,24 Q26,20 30,20 Z" />
+    <path
+        android:fillColor="#0d1117"
+        android:pathData="M34,32 L74,32 L74,36 L34,36 Z
+            M34,44 L74,44 L74,48 L34,48 Z
+            M34,56 L60,56 L60,60 L34,60 Z" />
+</vector>

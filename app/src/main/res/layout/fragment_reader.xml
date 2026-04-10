@@ -1,0 +1,254 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg">
+
+    <!-- Top bar -->
+    <LinearLayout
+        android:id="@+id/topbar"
+        android:layout_width="0dp"
+        android:layout_height="48dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="4dp"
+        android:background="@color/surface"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <Button
+            android:id="@+id/btn_back"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:text="←"
+            android:textSize="16sp"
+            android:backgroundTint="@android:color/transparent"
+            style="@style/Widget.MaterialComponents.Button.TextButton" />
+
+        <TextView
+            android:id="@+id/tv_reader_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingHorizontal="4dp" />
+
+        <Button
+            android:id="@+id/btn_ocr"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="文 ON"
+            android:textSize="11sp"
+            android:backgroundTint="@color/accent"
+            android:layout_marginEnd="2dp" />
+
+        <Button
+            android:id="@+id/btn_dir"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="RTL"
+            android:textSize="11sp"
+            android:backgroundTint="@color/surface2"
+            android:layout_marginEnd="2dp" />
+
+        <Button
+            android:id="@+id/btn_bookmark"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:text="🔖"
+            android:textSize="14sp"
+            android:backgroundTint="@android:color/transparent"
+            style="@style/Widget.MaterialComponents.Button.TextButton" />
+
+        <Button
+            android:id="@+id/btn_bookmark_panel"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:text="≡"
+            android:textSize="16sp"
+            android:backgroundTint="@android:color/transparent"
+            style="@style/Widget.MaterialComponents.Button.TextButton" />
+
+        <Button
+            android:id="@+id/btn_lang"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:text="↕ EN"
+            android:textSize="11sp"
+            android:backgroundTint="@color/accent4"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Sync strip -->
+    <LinearLayout
+        android:id="@+id/sync_strip"
+        android:layout_width="0dp"
+        android:layout_height="32dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="12dp"
+        android:background="@color/surface2"
+        android:visibility="gone"
+        app:layout_constraintTop_toBottomOf="@id/topbar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <View
+            android:id="@+id/sync_dot"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:background="@drawable/circle"
+            android:layout_marginEnd="8dp" />
+
+        <TextView
+            android:id="@+id/tv_sync_label"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/text_dim"
+            android:textSize="11sp" />
+
+        <Button
+            android:id="@+id/btn_sync_edit"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:text="⚙ Sync"
+            android:textSize="10sp"
+            android:backgroundTint="@color/surface"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+    </LinearLayout>
+
+    <!-- Page area: clips children so off-screen pane is invisible -->
+    <FrameLayout
+        android:id="@+id/page_area"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clipChildren="true"
+        android:clipToPadding="true"
+        app:layout_constraintTop_toBottomOf="@id/sync_strip"
+        app:layout_constraintBottom_toTopOf="@id/bottom_bar"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <!-- JP pane — starts on-screen (translationY = 0) -->
+        <FrameLayout
+            android:id="@+id/pane_jp"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ImageView
+                android:id="@+id/img_jp"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitCenter"
+                android:background="@color/bg" />
+
+            <com.mokuro.reader.ui.reader.OcrOverlayView
+                android:id="@+id/ocr_overlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <TextView
+                android:id="@+id/tv_page_num"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="6dp"
+                android:textColor="@color/text_dim"
+                android:textSize="11sp"
+                android:background="#99000000"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp" />
+        </FrameLayout>
+
+        <!-- EN pane — starts off-screen below (translationY = pageArea.height, set in code) -->
+        <FrameLayout
+            android:id="@+id/pane_en"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <ImageView
+                android:id="@+id/img_en"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scaleType="fitCenter"
+                android:background="@color/bg" />
+
+            <TextView
+                android:id="@+id/tv_en_placeholder"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:text="No EN volume paired"
+                android:textColor="@color/text_dim"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tv_en_page_num"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="6dp"
+                android:textColor="@color/text_dim"
+                android:textSize="11sp"
+                android:background="#99000000"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp" />
+        </FrameLayout>
+
+        <!-- Swipe hint (auto-hides) -->
+        <TextView
+            android:id="@+id/swipe_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:text="Swipe ↕ for EN"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:background="#CC000000"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="8dp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <!-- Bottom bar -->
+    <LinearLayout
+        android:id="@+id/bottom_bar"
+        android:layout_width="0dp"
+        android:layout_height="52dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@color/surface"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <Button
+            android:id="@+id/btn_prev"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="次 →"
+            android:textSize="13sp"
+            android:backgroundTint="@color/surface2"
+            android:layout_marginStart="8dp" />
+
+        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+
+        <Button
+            android:id="@+id/btn_next"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:text="← 前"
+            android:textSize="13sp"
+            android:backgroundTint="@color/surface2"
+            android:layout_marginEnd="8dp" />
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>
