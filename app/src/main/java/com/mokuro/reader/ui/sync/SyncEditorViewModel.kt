@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.data.VolumeMeta
 import com.mokuro.reader.model.MangaPage
@@ -29,11 +30,19 @@ class SyncEditorViewModel(app: Application) : AndroidViewModel(app) {
     val previewRows = MutableLiveData<List<PreviewRow>>(emptyList())
     val toastMessage = MutableLiveData<String?>(null)
 
+    /** Absolute path to the image for the currently-entered JP page (null = not loaded yet). */
+    val jpPreviewPath = MutableLiveData<String?>(null)
+    /** Absolute path to the image for the currently-entered EN page (null = not loaded yet). */
+    val enPreviewPath = MutableLiveData<String?>(null)
+
     private var volumeId: String = ""
     private var jpPageCount: Int = 0
     private var enPageCount: Int = 0
     var currentJpPage: Int = 0
         private set
+
+    private var jpPagePaths: List<String?> = emptyList()
+    private var enPagePaths: List<String?> = emptyList()
 
     fun load(volumeId: String, currentPage: Int, anchors: List<SyncAnchor>,
              jpPageCount: Int, enPageCount: Int) {
@@ -43,6 +52,38 @@ class SyncEditorViewModel(app: Application) : AndroidViewModel(app) {
         this.enPageCount = enPageCount
         workingAnchors.value = anchors.toMutableList()
         updatePreview()
+        loadPagePaths()
+    }
+
+    private fun loadPagePaths() {
+        viewModelScope.launch {
+            val pageType = object : TypeToken<List<MangaPage>>() {}.type
+
+            val jpVol = db.volumeDao().getById(volumeId)
+            jpPagePaths = if (jpVol != null) {
+                val pages: List<MangaPage> = gson.fromJson(jpVol.pagesJson, pageType)
+                pages.map { it.imgFilePath }
+            } else emptyList()
+
+            val meta = db.metaDao().getById(volumeId)
+            if (meta?.pairedEnId != null) {
+                val enVol = db.volumeDao().getById(meta.pairedEnId)
+                enPagePaths = if (enVol != null) {
+                    val pages: List<MangaPage> = gson.fromJson(enVol.pagesJson, pageType)
+                    pages.map { it.imgFilePath }
+                } else emptyList()
+            }
+
+            // Trigger initial preview using current page inputs
+            updateThumbPreview(currentJpPage + 1,
+                SyncResolver.resolve(currentJpPage, workingAnchors.value ?: emptyList()).en + 1)
+        }
+    }
+
+    /** Call whenever the JP/EN page inputs change to refresh the image preview. */
+    fun updateThumbPreview(jpOneBased: Int, enOneBased: Int) {
+        jpPreviewPath.value = jpPagePaths.getOrNull(jpOneBased - 1)
+        enPreviewPath.value = enPagePaths.getOrNull(enOneBased - 1)
     }
 
     fun addAnchor(jpPage: Int, enPage: Int) {

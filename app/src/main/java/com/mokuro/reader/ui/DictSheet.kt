@@ -15,13 +15,6 @@ import com.mokuro.reader.R
 import com.mokuro.reader.databinding.BottomSheetDictBinding
 import com.mokuro.reader.model.DictEntry
 import com.mokuro.reader.util.Dictionary
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.URL
-import java.net.URLEncoder
 
 class DictSheet : BottomSheetDialogFragment() {
 
@@ -85,29 +78,6 @@ class DictSheet : BottomSheetDialogFragment() {
             "[${m.pos}]  ${m.en.take(4).joinToString("; ")}"
         }
         binding.tvMeanings.text = meaningsText
-
-        // Auto-translate context sentence
-        binding.tvTranslation.text = "translating…"
-        binding.tvTranslation.visibility = View.VISIBLE
-        CoroutineScope(Dispatchers.Main).launch {
-            val result = withContext(Dispatchers.IO) { translateMyMemory(blockText) }
-            if (_binding != null) {
-                binding.tvTranslation.text = result ?: "translation unavailable"
-            }
-        }
-    }
-
-    private fun translateMyMemory(text: String): String? {
-        return try {
-            val encoded = URLEncoder.encode(text.take(500), "UTF-8")
-            val url = URL("https://api.mymemory.translated.net/get?q=$encoded&langpair=ja|en")
-            val json = url.openConnection().apply {
-                connectTimeout = 5000
-                readTimeout = 8000
-            }.getInputStream().bufferedReader().readText()
-            val t = JSONObject(json).getJSONObject("responseData").getString("translatedText")
-            if (t.isNotBlank() && !t.lowercase().contains("mymemory")) t else null
-        } catch (_: Exception) { null }
     }
 
     override fun onDestroyView() {

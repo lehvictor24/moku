@@ -179,6 +179,60 @@
                     style="@style/Widget.MaterialComponents.Button.TextButton" />
             </LinearLayout>
 
+            <!-- Page image previews -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="16dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:layout_marginEnd="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="JP"
+                        android:textColor="@color/accent"
+                        android:textSize="10sp"
+                        android:layout_marginBottom="4dp" />
+
+                    <ImageView
+                        android:id="@+id/img_jp_preview"
+                        android:layout_width="match_parent"
+                        android:layout_height="160dp"
+                        android:scaleType="fitCenter"
+                        android:background="@color/surface2" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:layout_marginStart="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="EN"
+                        android:textColor="@color/accent4"
+                        android:textSize="10sp"
+                        android:layout_marginBottom="4dp" />
+
+                    <ImageView
+                        android:id="@+id/img_en_preview"
+                        android:layout_width="match_parent"
+                        android:layout_height="160dp"
+                        android:scaleType="fitCenter"
+                        android:background="@color/surface2" />
+                </LinearLayout>
+            </LinearLayout>
+
             <Button
                 android:id="@+id/btn_add_anchor"
                 android:layout_width="wrap_content"

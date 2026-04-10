@@ -106,7 +106,10 @@
                 <Button
                     android:id="@+id/btn_pair_en"
                     android:layout_width="wrap_content"
-                    android:layout_height="28dp"
+                    android:layout_height="wrap_content"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingVertical="6dp"
                     android:text="+ Pair EN"
                     android:textSize="10sp"
                     android:backgroundTint="@color/surface2"
@@ -116,7 +119,10 @@
                 <Button
                     android:id="@+id/btn_unpair_en"
                     android:layout_width="wrap_content"
-                    android:layout_height="28dp"
+                    android:layout_height="wrap_content"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingVertical="6dp"
                     android:text="✕ Unpair"
                     android:textSize="10sp"
                     android:backgroundTint="@color/surface2"

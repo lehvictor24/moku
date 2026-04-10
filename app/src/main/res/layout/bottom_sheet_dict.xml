@@ -121,18 +121,7 @@
                 android:layout_height="wrap_content"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
-                android:lineSpacingExtra="4dp"
-                android:layout_marginBottom="10dp" />
-
-            <!-- Auto-translation -->
-            <TextView
-                android:id="@+id/tv_translation"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="@color/accent3"
-                android:textSize="13sp"
-                android:fontFamily="sans-serif-light-italic"
-                android:visibility="gone" />
+                android:lineSpacingExtra="4dp" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

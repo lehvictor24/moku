@@ -4,13 +4,78 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Simple book/scroll icon for Moku Reader -->
+
+    <!-- Open book — left page (JP, slightly darker blue) -->
     <path
-        android:fillColor="#4f8ef7"
-        android:pathData="M30,20 L78,20 Q82,20 82,24 L82,84 Q82,88 78,88 L30,88 Q26,88 26,84 L26,24 Q26,20 30,20 Z" />
+        android:fillColor="#3870e0"
+        android:pathData="M16,22 Q16,20 18,20 L52,20 L52,88 L18,88 Q16,88 16,86 Z" />
+
+    <!-- Open book — right page (EN, lighter blue) -->
     <path
-        android:fillColor="#0d1117"
-        android:pathData="M34,32 L74,32 L74,36 L34,36 Z
-            M34,44 L74,44 L74,48 L34,48 Z
-            M34,56 L60,56 L60,60 L34,60 Z" />
+        android:fillColor="#5590ff"
+        android:pathData="M56,20 L90,20 Q92,20 92,22 L92,86 Q92,88 90,88 L56,88 Z" />
+
+    <!-- Spine binding -->
+    <path
+        android:fillColor="#1a4abf"
+        android:pathData="M52,20 L56,20 L56,88 L52,88 Z" />
+
+    <!-- Left page: vertical kanji text columns (right-to-left reading order) -->
+    <path
+        android:fillColor="#88b8ff"
+        android:pathData="M46,26 L49,26 L49,82 L46,82 Z" />
+    <path
+        android:fillColor="#88b8ff"
+        android:pathData="M37,26 L40,26 L40,74 L37,74 Z" />
+    <path
+        android:fillColor="#88b8ff"
+        android:pathData="M28,26 L31,26 L31,66 L28,66 Z" />
+
+    <!-- Left page: small speech bubble (top-left, manga style) -->
+    <path
+        android:fillColor="#2a60d4"
+        android:pathData="M19,22 L34,22 L34,38 Q34,40 32,40 L26,40 L23,44 L23,40 L21,40 Q19,40 19,38 Z" />
+    <path
+        android:fillColor="#6aaaf0"
+        android:pathData="M21,25 L32,25 L32,27 L21,27 Z
+            M21,30 L29,30 L29,32 L21,32 Z" />
+
+    <!-- Right page: manga panel borders -->
+    <!-- Outer border -->
+    <path
+        android:fillColor="#2a5cc4"
+        android:pathData="M58,22 L90,22 L90,24 L58,24 Z
+            M58,86 L90,86 L90,88 L58,88 Z
+            M58,22 L60,22 L60,88 L58,88 Z
+            M88,22 L90,22 L90,88 L88,88 Z" />
+
+    <!-- Horizontal panel divider (top 55% / bottom 45%) -->
+    <path
+        android:fillColor="#2a5cc4"
+        android:pathData="M58,56 L90,56 L90,58 L58,58 Z" />
+
+    <!-- Vertical divider in top section (splits into 2 panels) -->
+    <path
+        android:fillColor="#2a5cc4"
+        android:pathData="M72,22 L74,22 L74,56 L72,56 Z" />
+
+    <!-- Top-right panel: action/speed lines suggesting dynamic manga content -->
+    <path
+        android:fillColor="#3870e0"
+        android:pathData="M75,25 L88,25 L75,40 Z" />
+    <path
+        android:fillColor="#2f65d8"
+        android:pathData="M75,38 L88,25 L88,42 Z" />
+
+    <!-- Top-left panel: simple face/character suggestion (circle + lines) -->
+    <path
+        android:fillColor="#4080f0"
+        android:pathData="M61,30 Q61,27 64,27 L70,27 Q70,27 70,30 L70,53 Q70,53 64,53 Q61,53 61,50 Z" />
+
+    <!-- Bottom panel: text lines (dialogue) -->
+    <path
+        android:fillColor="#4080f0"
+        android:pathData="M61,60 L87,60 L87,62 L61,62 Z
+            M61,66 L87,66 L87,68 L61,68 Z
+            M61,72 L78,72 L78,74 L61,74 Z" />
 </vector>
