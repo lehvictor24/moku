@@ -1,4 +1,4 @@
-name: Build Signed APK
+name: Build APK
 
 on:
   push:
@@ -7,24 +7,29 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# ── Shared setup ──────────────────────────────────────────────────────────────
+# Both jobs reuse the same checkout + JDK + Gradle steps via a composite or
+# just duplicate the three cheap steps. We duplicate for clarity.
+
 jobs:
-  build:
-    name: Assemble & sign release APK
+
+  # ── Preview (debug) ─────────────────────────────────────────────────────────
+  # Runs on every push / PR. No secrets required.
+  # Produces an APK that can be sideloaded for quick testing.
+  preview:
+    name: Preview APK (debug)
     runs-on: ubuntu-latest
 
     steps:
-      # ── 1. Source ─────────────────────────────────────────────────────────
       - name: Checkout
         uses: actions/checkout@v4
 
-      # ── 2. Java ───────────────────────────────────────────────────────────
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           java-version: "17"
           distribution: temurin
 
-      # ── 3. Gradle (installs the version declared in wrapper props) ────────
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
@@ -33,14 +38,64 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      # ── 4. Keystore ───────────────────────────────────────────────────────
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Upload preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mokuro-preview-${{ github.sha }}
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Summary
+        run: |
+          APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -1)
+          SIZE=$(du -h "$APK" | cut -f1)
+          SHORT="${{ github.sha }}"
+          SHORT="${SHORT:0:7}"
+          echo "### Preview APK ✓" >> $GITHUB_STEP_SUMMARY
+          echo "| | |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| File | \`$(basename $APK)\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Size | $SIZE |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | \`$SHORT\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Branch | \`${{ github.ref_name }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "> Debug APK — signed with the auto-generated debug key. Install via adb or \"Unknown sources\"." >> $GITHUB_STEP_SUMMARY
+
+  # ── Release (signed) ────────────────────────────────────────────────────────
+  # Runs on pushes to main and on manual dispatch only.
+  # Requires the four signing secrets to be configured.
+  release:
+    name: Release APK (signed)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          cache-read-only: false
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
       - name: Decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
 
-      # ── 5. Build ──────────────────────────────────────────────────────────
       - name: Build signed release APK
         env:
           SIGNING_STORE_FILE: ${{ runner.temp }}/release.keystore
@@ -49,21 +104,24 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
-      # ── 6. Publish ────────────────────────────────────────────────────────
-      - name: Upload APK artifact
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: mokuro-reader-${{ github.sha }}
+          name: mokuro-release-${{ github.sha }}
           path: app/build/outputs/apk/release/*.apk
-          retention-days: 30
+          retention-days: 90
 
       - name: Summary
         run: |
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -1)
           SIZE=$(du -h "$APK" | cut -f1)
-          echo "### APK built ✓" >> $GITHUB_STEP_SUMMARY
+          SHORT="${{ github.sha }}"
+          SHORT="${SHORT:0:7}"
+          echo "### Release APK ✓" >> $GITHUB_STEP_SUMMARY
           echo "| | |" >> $GITHUB_STEP_SUMMARY
           echo "|---|---|" >> $GITHUB_STEP_SUMMARY
           echo "| File | \`$(basename $APK)\` |" >> $GITHUB_STEP_SUMMARY
           echo "| Size | $SIZE |" >> $GITHUB_STEP_SUMMARY
-          echo "| Commit | \`${{ github.sha }}\` |" >> $GITHUB_STEP_SUMMARY
+          echo "| Commit | \`$SHORT\` |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "> Signed release APK — ready to distribute." >> $GITHUB_STEP_SUMMARY
