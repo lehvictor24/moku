@@ -17,6 +17,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            // Values come from env vars set by the CI workflow (or local.properties for dev).
+            val storeFilePath = System.getenv("SIGNING_STORE_FILE")
+            val storePass     = System.getenv("SIGNING_STORE_PASSWORD")
+            val keyAl         = System.getenv("SIGNING_KEY_ALIAS")
+            val keyPass       = System.getenv("SIGNING_KEY_PASSWORD")
+            if (!storeFilePath.isNullOrBlank()) {
+                storeFile     = file(storeFilePath)
+                storePassword = storePass
+                keyAlias      = keyAl
+                keyPassword   = keyPass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -24,6 +40,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
