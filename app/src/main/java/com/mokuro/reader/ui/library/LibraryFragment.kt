@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.R
 import com.mokuro.reader.databinding.FragmentLibraryBinding
+import com.mokuro.reader.util.AnkiManager
 import com.mokuro.reader.util.BugLogger
 import com.mokuro.reader.util.Dictionary
 import kotlinx.coroutines.CoroutineScope
@@ -159,7 +160,8 @@ class LibraryFragment : Fragment() {
         binding.btnLoadJmdict.setOnClickListener {
             jmdictPicker.launch(arrayOf("application/json", "*/*"))
         }
-        binding.btnShareLogs.setOnClickListener  { shareLogs() }
+        binding.btnShareLogs.setOnClickListener   { shareLogs() }
+        binding.btnExportAnki.setOnClickListener  { exportAnki() }
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
@@ -194,12 +196,14 @@ class LibraryFragment : Fragment() {
 
         updateJmdictStatus()
         updateShareLogsButton()
+        updateAnkiStatus()
     }
 
     override fun onResume() {
         super.onResume()
         updateJmdictStatus()
         updateShareLogsButton()
+        updateAnkiStatus()
     }
 
     private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUri != null
@@ -217,6 +221,16 @@ class LibraryFragment : Fragment() {
         if (_binding == null) return
         binding.btnShareLogs.visibility =
             if (BugLogger.hasLog(requireContext())) View.VISIBLE else View.GONE
+    }
+
+    private fun updateAnkiStatus() {
+        if (_binding == null) return
+        val count = AnkiManager.cardCount(requireContext())
+        binding.tvAnkiCount.text = if (count > 0)
+            "$count card${if (count != 1) "s" else ""} · tap words in reader to add"
+        else
+            "No Anki cards yet · tap words in reader to add"
+        binding.btnExportAnki.isEnabled = count > 0
     }
 
     // ── Import ────────────────────────────────────────────────────────────────
@@ -289,6 +303,24 @@ class LibraryFragment : Fragment() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Share crash log"))
+    }
+
+    // ── Anki export ───────────────────────────────────────────────────────────
+
+    private fun exportAnki() {
+        val ctx = requireContext()
+        if (!AnkiManager.hasCards(ctx)) {
+            Toast.makeText(ctx, "No cards to export", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = AnkiManager.exportTsv(ctx)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "moku Anki deck")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Export Anki deck"))
     }
 
     // ── JMdict ────────────────────────────────────────────────────────────────
