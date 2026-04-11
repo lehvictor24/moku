@@ -15,6 +15,7 @@ import com.mokuro.reader.model.Bookmark
 import com.mokuro.reader.model.MangaPage
 import com.mokuro.reader.model.SyncAnchor
 import com.mokuro.reader.model.VolumeListItem
+import com.mokuro.reader.util.BackupManager
 import com.mokuro.reader.util.ImageStorage
 import com.mokuro.reader.util.MokuroParser
 import kotlinx.coroutines.Dispatchers
@@ -165,6 +166,44 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun unpairEn(jpId: String) = pairEn(jpId, emptyList())
+
+    // ── Backup / Restore ──────────────────────────────────────────────────────
+
+    /** Creates a backup and posts a shareable URI to [toastMessage] is NOT used here;
+     *  instead the URI is returned via [backupUri] LiveData. */
+    val backupUri = MutableLiveData<android.net.Uri?>(null)
+
+    fun createBackup() {
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            isLoading.value = true
+            try {
+                val uri = withContext(Dispatchers.IO) { BackupManager.createBackup(ctx, db) }
+                backupUri.value = uri
+            } catch (e: Exception) {
+                errorMessage.value = "Backup failed: ${e.message}"
+            } finally {
+                isLoading.value = false
+            }
+        }
+    }
+
+    fun restoreBackup(uri: android.net.Uri) {
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            isLoading.value = true
+            errorMessage.value = null
+            try {
+                withContext(Dispatchers.IO) { BackupManager.restoreBackup(ctx, db, uri) }
+                loadLibrary()   // refresh UI from restored DB
+                toastMessage.value = "Backup restored"
+            } catch (e: Exception) {
+                errorMessage.value = "Restore failed: ${e.message}"
+            } finally {
+                isLoading.value = false
+            }
+        }
+    }
 
     // ── JP folder smart import ────────────────────────────────────────────────
 

@@ -203,6 +203,41 @@
                 android:text="Mini dict (20 words)" />
         </LinearLayout>
 
+        <!-- Backup / restore row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="10dp">
+
+            <Button
+                android:id="@+id/btn_backup"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Backup"
+                android:textSize="11sp"
+                android:backgroundTint="@color/surface"
+                android:layout_marginEnd="8dp" />
+
+            <Button
+                android:id="@+id/btn_restore"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Restore"
+                android:textSize="11sp"
+                android:backgroundTint="@color/surface"
+                android:layout_marginEnd="10dp" />
+
+            <TextView
+                android:id="@+id/tv_backup_info"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/text_dim"
+                android:textSize="10sp" />
+        </LinearLayout>
+
         <!-- Anki row -->
         <LinearLayout
             android:layout_width="match_parent"

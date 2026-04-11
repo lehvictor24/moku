@@ -15,4 +15,7 @@ interface VolumeDao {
 
     @Query("DELETE FROM volumes WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM volumes")
+    suspend fun deleteAll()
 }

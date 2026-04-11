@@ -63,6 +63,11 @@ object AnkiManager {
 
     fun hasCards(context: Context): Boolean = cardCount(context) > 0
 
+    fun getCards(context: Context): List<Card> = load(context)
+
+    /** Replace the entire deck with the given list (used by BackupManager). */
+    fun restoreCards(context: Context, cards: List<Card>) = save(context, cards)
+
     /**
      * Export all cards to a tab-separated text file and return a
      * content:// URI (via FileProvider) that can be shared via Intent.

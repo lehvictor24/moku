@@ -19,6 +19,7 @@ import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.R
 import com.mokuro.reader.databinding.FragmentLibraryBinding
 import com.mokuro.reader.util.AnkiManager
+import com.mokuro.reader.util.BackupManager
 import com.mokuro.reader.util.BugLogger
 import com.mokuro.reader.util.Dictionary
 import kotlinx.coroutines.CoroutineScope
@@ -116,6 +117,12 @@ class LibraryFragment : Fragment() {
         }
     }
 
+    private val restorePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) confirmRestore(uri)
+    }
+
     private val jmdictPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -162,6 +169,10 @@ class LibraryFragment : Fragment() {
         }
         binding.btnShareLogs.setOnClickListener   { shareLogs() }
         binding.btnExportAnki.setOnClickListener  { exportAnki() }
+        binding.btnBackup.setOnClickListener      { vm.createBackup() }
+        binding.btnRestore.setOnClickListener     {
+            restorePicker.launch(arrayOf("application/json", "*/*"))
+        }
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
@@ -197,6 +208,13 @@ class LibraryFragment : Fragment() {
         updateJmdictStatus()
         updateShareLogsButton()
         updateAnkiStatus()
+
+        vm.backupUri.observe(viewLifecycleOwner) { uri ->
+            if (uri != null) {
+                shareBackup(uri)
+                vm.backupUri.value = null
+            }
+        }
     }
 
     override fun onResume() {
@@ -204,6 +222,7 @@ class LibraryFragment : Fragment() {
         updateJmdictStatus()
         updateShareLogsButton()
         updateAnkiStatus()
+        updateBackupInfo()
     }
 
     private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUri != null
@@ -303,6 +322,34 @@ class LibraryFragment : Fragment() {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Share crash log"))
+    }
+
+    // ── Backup / Restore ──────────────────────────────────────────────────────
+
+    private fun updateBackupInfo() {
+        if (_binding == null) return
+        val desc = BackupManager.backupSizeDescription(requireContext())
+        binding.tvBackupInfo.text = if (desc.isNotEmpty()) "Last backup: $desc" else ""
+    }
+
+    private fun shareBackup(uri: android.net.Uri) {
+        updateBackupInfo()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "moku library backup")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Save backup"))
+    }
+
+    private fun confirmRestore(uri: android.net.Uri) {
+        AlertDialog.Builder(requireContext())
+            .setTitle("Restore backup?")
+            .setMessage("This will replace your entire library and Anki deck with the backup contents. Images need to be re-imported on a new device.")
+            .setPositiveButton("Restore") { _, _ -> vm.restoreBackup(uri) }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     // ── Anki export ───────────────────────────────────────────────────────────
