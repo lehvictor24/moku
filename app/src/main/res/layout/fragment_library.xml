@@ -265,6 +265,55 @@
                 android:textSize="11sp"
                 android:text="No Anki cards yet" />
         </LinearLayout>
+
+        <!-- Watch folder row -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Watch folder"
+            android:textColor="@color/text_dim"
+            android:textSize="11sp"
+            android:textAllCaps="true"
+            android:letterSpacing="0.1"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <Button
+                android:id="@+id/btn_set_watch"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Set folder"
+                android:textSize="11sp"
+                android:backgroundTint="@color/surface"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btn_sync_watch"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Sync now"
+                android:textSize="11sp"
+                android:backgroundTint="@color/accent3"
+                android:layout_marginEnd="10dp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tv_watch_dir"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/text_dim"
+                android:textSize="11sp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Not set · new volumes auto-imported on launch" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Library list -->

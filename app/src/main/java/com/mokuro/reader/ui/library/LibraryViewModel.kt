@@ -32,9 +32,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val isLoading = MutableLiveData(false)
     val errorMessage = MutableLiveData<String?>(null)
     val toastMessage = MutableLiveData<String?>(null)
+    val watchDirLabel = MutableLiveData("")
+
+    private val prefs = app.getSharedPreferences("moku_prefs", android.content.Context.MODE_PRIVATE)
 
     init {
         loadLibrary()
+        restoreWatchDirLabel()
+        checkWatchDirectory(showProgress = false)
     }
 
     fun loadLibrary() {
@@ -66,13 +71,319 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ── Watch directory ───────────────────────────────────────────────────────
+
     /**
-     * Import JP from a folder. Automatically detects:
-     *  - Single volume: the folder itself contains a .mokuro file
-     *  - Batch: the folder contains sub-folders (or .mokuro files whose imgPath
-     *    references a sub-folder), each representing one volume
+     * Persist [treeUri] as the watch directory and immediately run an initial scan.
+     * On every subsequent app start, [checkWatchDirectory] is called automatically
+     * from [init] to auto-import any new content placed in the folder.
+     */
+    fun setWatchDirectory(treeUri: Uri) {
+        val ctx = getApplication<MokuroApp>()
+        prefs.edit().putString("watch_dir_uri", treeUri.toString()).apply()
+        watchDirLabel.value = DocumentFile.fromTreeUri(ctx, treeUri)?.name
+            ?: treeUri.lastPathSegment?.substringAfterLast(':')
+            ?: "Watch folder"
+        checkWatchDirectory()
+    }
+
+    fun clearWatchDirectory() {
+        prefs.edit().remove("watch_dir_uri").remove("watch_dir_seen").apply()
+        watchDirLabel.value = ""
+        toastMessage.value = "Watch folder cleared"
+    }
+
+    /**
+     * Scan the watch directory for new JP volumes and import them.
+     * Already-imported content (tracked by child name in SharedPreferences) is skipped.
+     * [showProgress] controls whether [isLoading] is toggled and a "no new volumes" toast
+     * is shown — pass false for the silent startup check.
+     */
+    fun checkWatchDirectory(showProgress: Boolean = true) {
+        val uriStr = prefs.getString("watch_dir_uri", null) ?: return
+        val treeUri = Uri.parse(uriStr)
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            if (showProgress) isLoading.value = true
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    watchScanInternal(ctx, treeUri)
+                }
+                if (imported > 0) {
+                    loadLibrary()
+                    toastMessage.value = "$imported new vol${if (imported != 1) "s" else ""} found in watch folder"
+                } else if (showProgress) {
+                    toastMessage.value = "No new volumes found"
+                }
+            } catch (e: Exception) {
+                if (showProgress) errorMessage.value = "Watch scan failed: ${e.message}"
+            } finally {
+                if (showProgress) isLoading.value = false
+            }
+        }
+    }
+
+    private fun restoreWatchDirLabel() {
+        val uriStr = prefs.getString("watch_dir_uri", null) ?: return
+        val uri = Uri.parse(uriStr)
+        val ctx = getApplication<MokuroApp>()
+        watchDirLabel.value = DocumentFile.fromTreeUri(ctx, uri)?.name
+            ?: uri.lastPathSegment?.substringAfterLast(':')
+            ?: "Watch folder"
+    }
+
+    /**
+     * Scan the watch tree for new JP volumes. Tracks processed child names in
+     * SharedPreferences under "watch_dir_seen" to avoid re-importing on the next launch.
+     * Returns the number of newly imported volumes.
+     */
+    private suspend fun watchScanInternal(ctx: android.content.Context, treeUri: Uri): Int {
+        val tree = DocumentFile.fromTreeUri(ctx, treeUri) ?: return 0
+        val children = tree.listFiles()
+
+        val seenJson = prefs.getString("watch_dir_seen", "[]")
+        val seen: MutableSet<String> = try {
+            gson.fromJson(seenJson, Array<String>::class.java).toHashSet()
+        } catch (_: Exception) { mutableSetOf() }
+
+        val jpSources = mutableListOf<JpSource>()
+        val newNames = mutableSetOf<String>()
+
+        // Root-level .mokuro files whose name hasn't been processed yet
+        val rootMokuro = children
+            .filter { it.isMokuroFile() && (it.name ?: "") !in seen }
+            .sortedBy { it.name }
+        for (m in rootMokuro) {
+            jpSources.add(JpSource.Folder(m, children))
+            newNames.add(m.name ?: "")
+        }
+
+        // Subdirs and zips not yet seen
+        for (child in children.sortedBy { it.name }) {
+            val name = child.name ?: continue
+            if (name in seen) continue
+            when {
+                child.isDirectory -> {
+                    val sub = child.listFiles()
+                    val mokuro = sub.firstOrNull { it.isMokuroFile() }
+                    if (mokuro != null) {
+                        jpSources.add(JpSource.Folder(mokuro, sub))
+                        newNames.add(name)
+                    }
+                    // EN-only dirs skipped in watch mode; user can pair manually
+                }
+                child.isZipFile() -> {
+                    if (classifyZip(ctx, child.uri) == ZipClass.JP) {
+                        jpSources.add(JpSource.Zip(child))
+                        newNames.add(name)
+                    }
+                }
+            }
+        }
+
+        if (jpSources.isEmpty()) return 0
+
+        var imported = 0
+        for (src in jpSources) {
+            try {
+                when (src) {
+                    is JpSource.Folder -> importSingleJpVolume(ctx, src.mokuro, src.siblings)
+                    is JpSource.Zip    -> importJpZipInternal(ctx, src.file.uri)
+                }
+                imported++
+            } catch (_: Exception) { /* skip failed entry, continue with others */ }
+        }
+
+        if (newNames.isNotEmpty()) {
+            seen.addAll(newNames)
+            prefs.edit().putString("watch_dir_seen", gson.toJson(seen.toList())).apply()
+        }
+        return imported
+    }
+
+    /**
+     * Scan a single directory and auto-detect JP and EN volumes inside it.
      *
-     * [enSource] is only used when exactly one JP volume is found.
+     * Detection rules (applied to each direct child, sorted by name):
+     *  • Subfolder that contains a .mokuro → one JP volume
+     *  • Subfolder that has images but no .mokuro → one EN chapter
+     *  • Zip/cbz that contains a .mokuro entry → one JP volume
+     *  • Zip/cbz with only images → one EN chapter
+     *  • Root-level .mokuro file(s) → JP volume(s) at the root
+     *
+     * All detected EN chapters are merged into a single EN volume (same
+     * behaviour as "EN folder" import).  Auto-pairing is applied when
+     * exactly one JP volume was found.
+     */
+    fun scanAndImport(treeUri: Uri) {
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            isLoading.value = true
+            errorMessage.value = null
+            try {
+                val (jpEntries, enEntry) = withContext(Dispatchers.IO) {
+                    scanDirectoryInternal(ctx, treeUri)
+                }
+
+                if (jpEntries.isEmpty() && enEntry == null) {
+                    errorMessage.value = "No JP or EN content found in folder"
+                    return@launch
+                }
+
+                val items = volumes.value?.toMutableList() ?: mutableListOf()
+                items.addAll(jpEntries)
+
+                var pairedMsg = ""
+                if (enEntry != null) {
+                    items.add(enEntry)
+                    if (jpEntries.size == 1) {
+                        val meta = db.metaDao().getById(jpEntries[0].id)!!
+                        val enIds = listOf(enEntry.id)
+                        db.metaDao().insert(meta.copy(pairedEnId = gson.toJson(enIds)))
+                        val updatedJp = jpEntries[0].copy(
+                            pairedEnIds = enIds,
+                            pairedEnTitles = listOf(enEntry.title)
+                        )
+                        items[items.indexOfFirst { it.id == jpEntries[0].id }] = updatedJp
+                        pairedMsg = " · auto-paired"
+                    }
+                }
+
+                volumes.value = items
+
+                toastMessage.value = buildString {
+                    if (jpEntries.isNotEmpty()) {
+                        append("${jpEntries.size} JP vol${if (jpEntries.size != 1) "s" else ""}")
+                    }
+                    if (enEntry != null) {
+                        if (isNotEmpty()) append(" + ")
+                        append("1 EN vol (${enEntry.pageCount} pages)")
+                    }
+                    append(pairedMsg)
+                }
+            } catch (e: Exception) {
+                errorMessage.value = e.message ?: "Scan failed"
+            } finally {
+                isLoading.value = false
+            }
+        }
+    }
+
+    // ── Scan internals ────────────────────────────────────────────────────────
+
+    private sealed class JpSource {
+        data class Folder(val mokuro: DocumentFile, val siblings: Array<DocumentFile>) : JpSource()
+        data class Zip(val file: DocumentFile) : JpSource()
+    }
+
+    private suspend fun scanDirectoryInternal(
+        ctx: android.content.Context,
+        treeUri: Uri
+    ): Pair<List<VolumeListItem>, VolumeListItem?> {
+        val tree = DocumentFile.fromTreeUri(ctx, treeUri)
+            ?: throw Exception("Cannot open folder")
+        val children = tree.listFiles()
+
+        val jpSources = mutableListOf<JpSource>()
+        val enSources = mutableListOf<DocumentFile>()
+
+        // Root-level .mokuro → JP volumes at root
+        val rootMokuro = children.filter { it.isMokuroFile() }.sortedBy { it.name }
+        for (m in rootMokuro) jpSources.add(JpSource.Folder(m, children))
+
+        // Classify subdirs and zips
+        for (child in children.sortedBy { it.name }) {
+            when {
+                child.isDirectory -> {
+                    val sub = child.listFiles()
+                    val mokuro = sub.firstOrNull { it.isMokuroFile() }
+                    when {
+                        mokuro != null            -> jpSources.add(JpSource.Folder(mokuro, sub))
+                        sub.any { it.isImageFile() } -> enSources.add(child)
+                    }
+                }
+                child.isZipFile() -> when (classifyZip(ctx, child.uri)) {
+                    ZipClass.JP -> jpSources.add(JpSource.Zip(child))
+                    ZipClass.EN -> enSources.add(child)
+                    null        -> Unit
+                }
+            }
+        }
+
+        // Import JP volumes
+        val jpEntries = jpSources.map { src ->
+            when (src) {
+                is JpSource.Folder -> importSingleJpVolume(ctx, src.mokuro, src.siblings)
+                is JpSource.Zip    -> importJpZipInternal(ctx, src.file.uri)
+            }
+        }
+
+        // Import EN volume (merge all EN sources)
+        val enEntry: VolumeListItem? = if (enSources.isNotEmpty()) {
+            val enId = "en_${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
+            val allPages = mutableListOf<MangaPage>()
+            var idx = 0
+            val names = mutableListOf<String>()
+            for (src in enSources) {
+                names.add(src.name ?: "Chapter ${names.size + 1}")
+                if (src.isDirectory) {
+                    src.listFiles().filter { it.isImageFile() }.sortedBy { it.name }.forEach { f ->
+                        val path = ImageStorage.saveImage(ctx, enId, idx++, f.uri)
+                        allPages.add(MangaPage(f.name, path, 844, 1200, emptyList()))
+                    }
+                } else {
+                    idx = readImagesFromZip(ctx, enId, src.uri, allPages, idx)
+                }
+            }
+            if (allPages.isNotEmpty()) {
+                val title = if (names.size == 1) names[0]
+                            else "${names.first()} (+${names.size - 1} more)"
+                saveEnVolume(ctx, enId, title, allPages)
+            } else null
+        } else null
+
+        return jpEntries to enEntry
+    }
+
+    private enum class ZipClass { JP, EN }
+
+    /**
+     * Peek inside a zip and classify it as JP (has .mokuro), EN (images only),
+     * or unrecognised (null). Reads only entry names — no image bytes decoded.
+     */
+    private fun classifyZip(ctx: android.content.Context, uri: Uri): ZipClass? {
+        var hasMokuro = false
+        var hasImages = false
+        try {
+            ctx.contentResolver.openInputStream(uri)?.buffered()?.use { input ->
+                ZipInputStream(input).use { zis ->
+                    var entry = zis.nextEntry
+                    while (entry != null) {
+                        if (!entry.isDirectory) {
+                            val name = entry.name.replace('\\', '/').substringAfterLast('/')
+                            when {
+                                name.endsWith(".mokuro", ignoreCase = true) ||
+                                (name.endsWith(".json", ignoreCase = true) &&
+                                 !name.contains("jmdict", ignoreCase = true)) -> hasMokuro = true
+                                name.isImageName() -> hasImages = true
+                            }
+                            if (hasMokuro) break   // JP confirmed, no need to scan further
+                        }
+                        entry = zis.nextEntry
+                    }
+                }
+            }
+        } catch (_: Exception) { return null }
+        return when {
+            hasMokuro -> ZipClass.JP
+            hasImages -> ZipClass.EN
+            else      -> null
+        }
+    }
+
+    /**
+     * Import a JP folder (tree URI) containing .mokuro file(s) and images.
+     * [enSource] may be a parent folder, a single zip/cbz, or null.
      */
     fun importJpFolder(treeUri: Uri, enSource: Uri?) {
         performImport(enSource) { ctx -> importJpFolderSmart(ctx, treeUri) }

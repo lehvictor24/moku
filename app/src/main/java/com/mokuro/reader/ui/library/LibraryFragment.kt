@@ -117,6 +117,18 @@ class LibraryFragment : Fragment() {
         }
     }
 
+    // Watch directory picker
+    private val watchFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            requireContext().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            vm.setWatchDirectory(uri)
+        }
+    }
+
     private val restorePicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -173,6 +185,8 @@ class LibraryFragment : Fragment() {
         binding.btnRestore.setOnClickListener     {
             restorePicker.launch(arrayOf("application/json", "*/*"))
         }
+        binding.btnSetWatch.setOnClickListener    { watchFolderPicker.launch(internalStorageHint()) }
+        binding.btnSyncWatch.setOnClickListener   { vm.checkWatchDirectory() }
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
@@ -213,6 +227,19 @@ class LibraryFragment : Fragment() {
             if (uri != null) {
                 shareBackup(uri)
                 vm.backupUri.value = null
+            }
+        }
+
+        vm.watchDirLabel.observe(viewLifecycleOwner) { label ->
+            if (_binding == null) return@observe
+            if (label.isNotEmpty()) {
+                binding.tvWatchDir.text = label
+                binding.btnSyncWatch.visibility = View.VISIBLE
+                binding.btnSetWatch.text = "Change folder"
+            } else {
+                binding.tvWatchDir.text = "Not set · new volumes auto-imported on launch"
+                binding.btnSyncWatch.visibility = View.GONE
+                binding.btnSetWatch.text = "Set folder"
             }
         }
     }
