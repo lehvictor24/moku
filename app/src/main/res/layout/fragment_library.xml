@@ -73,8 +73,17 @@
                 android:id="@+id/btn_jp_folder"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
-                android:text="Select JP folder"
+                android:text="JP folder"
                 android:textSize="12sp"
+                android:backgroundTint="@color/accent"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btn_jp_zip"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="JP ZIP/CBZ"
+                android:textSize="11sp"
                 android:backgroundTint="@color/accent"
                 android:layout_marginEnd="10dp" />
 
@@ -101,8 +110,17 @@
                 android:id="@+id/btn_en_folder"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
-                android:text="Select EN folder"
+                android:text="EN folder"
                 android:textSize="12sp"
+                android:backgroundTint="@color/accent4"
+                android:layout_marginEnd="6dp" />
+
+            <Button
+                android:id="@+id/btn_en_zip"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="EN ZIP/CBZ"
+                android:textSize="11sp"
                 android:backgroundTint="@color/accent4"
                 android:layout_marginEnd="10dp" />
 
@@ -120,7 +138,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Subfolders auto-detected as chapters"
+            android:text="EN folder: subfolders/ZIPs auto-detected as chapters"
             android:textColor="@color/text_dim"
             android:textSize="10sp"
             android:layout_marginBottom="10dp" />

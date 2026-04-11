@@ -31,10 +31,13 @@ class LibraryFragment : Fragment() {
     private val binding get() = _binding!!
     private val vm: LibraryViewModel by viewModels()
 
-    private var pendingJpUri: Uri? = null
-    private var pendingEnParentUri: Uri? = null
+    // JP source: exactly one of these is non-null when an import is ready
+    private var pendingJpFolderUri: Uri? = null
+    private var pendingJpZipUri: Uri? = null
 
-    // Open the SAF picker with a hint pointing to internal storage root.
+    // EN source: folder (with auto-discovered subdirs/zips) OR a single zip
+    private var pendingEnSourceUri: Uri? = null
+
     private fun internalStorageHint(): Uri? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -44,6 +47,7 @@ class LibraryFragment : Fragment() {
             } catch (_: Exception) { null }
         } else null
 
+    // JP folder picker
     private val jpFolderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -51,13 +55,35 @@ class LibraryFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-            pendingJpUri = uri
-            binding.tvJpFolder.text = uri.lastPathSegment ?: "JP folder selected"
+            pendingJpFolderUri = uri
+            pendingJpZipUri = null
+            binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                ?: "JP folder selected"
             binding.btnJpFolder.text = "✓ JP folder"
+            binding.btnJpZip.text = "JP ZIP/CBZ"
             updateImportButton()
         }
     }
 
+    // JP zip/cbz file picker
+    private val jpZipPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            requireContext().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            pendingJpZipUri = uri
+            pendingJpFolderUri = null
+            binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                ?: "ZIP selected"
+            binding.btnJpZip.text = "✓ JP ZIP/CBZ"
+            binding.btnJpFolder.text = "JP folder"
+            updateImportButton()
+        }
+    }
+
+    // EN parent folder picker (subdirs and zip files within are auto-detected as chapters)
     private val enFolderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -65,11 +91,27 @@ class LibraryFragment : Fragment() {
             requireContext().contentResolver.takePersistableUriPermission(
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-            pendingEnParentUri = uri
-            val label = uri.lastPathSegment?.substringAfterLast(':')
-                ?: uri.lastPathSegment ?: "EN folder selected"
-            binding.tvEnFolder.text = label
+            pendingEnSourceUri = uri
+            binding.tvEnFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                ?: "EN folder selected"
             binding.btnEnFolder.text = "✓ EN folder"
+            binding.btnEnZip.text = "EN ZIP/CBZ"
+        }
+    }
+
+    // EN single zip/cbz file picker
+    private val enZipPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            requireContext().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            pendingEnSourceUri = uri
+            binding.tvEnFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                ?: "ZIP selected"
+            binding.btnEnZip.text = "✓ EN ZIP/CBZ"
+            binding.btnEnFolder.text = "EN folder"
         }
     }
 
@@ -109,13 +151,15 @@ class LibraryFragment : Fragment() {
         binding.rvVolumes.layoutManager = LinearLayoutManager(requireContext())
         binding.rvVolumes.adapter = adapter
 
-        binding.btnJpFolder.setOnClickListener    { jpFolderPicker.launch(internalStorageHint()) }
-        binding.btnEnFolder.setOnClickListener    { enFolderPicker.launch(internalStorageHint()) }
-        binding.btnImport.setOnClickListener      { doImport() }
-        binding.btnLoadJmdict.setOnClickListener  {
+        binding.btnJpFolder.setOnClickListener   { jpFolderPicker.launch(internalStorageHint()) }
+        binding.btnJpZip.setOnClickListener      { jpZipPicker.launch(ZIP_MIME_TYPES) }
+        binding.btnEnFolder.setOnClickListener   { enFolderPicker.launch(internalStorageHint()) }
+        binding.btnEnZip.setOnClickListener      { enZipPicker.launch(ZIP_MIME_TYPES) }
+        binding.btnImport.setOnClickListener     { doImport() }
+        binding.btnLoadJmdict.setOnClickListener {
             jmdictPicker.launch(arrayOf("application/json", "*/*"))
         }
-        binding.btnShareLogs.setOnClickListener   { shareLogs() }
+        binding.btnShareLogs.setOnClickListener  { shareLogs() }
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
@@ -127,7 +171,7 @@ class LibraryFragment : Fragment() {
 
         vm.isLoading.observe(viewLifecycleOwner) { loading ->
             binding.progressImport.visibility = if (loading) View.VISIBLE else View.GONE
-            binding.btnImport.isEnabled = !loading && pendingJpUri != null
+            binding.btnImport.isEnabled = !loading && hasPendingJp()
         }
 
         vm.errorMessage.observe(viewLifecycleOwner) { msg ->
@@ -141,8 +185,6 @@ class LibraryFragment : Fragment() {
             }
         }
 
-        // Observe the app-level LiveData so the label updates as soon as the
-        // background JMdict load (started in MokuroApp.onCreate) finishes.
         val app = requireContext().applicationContext as MokuroApp
         app.dictEntryCount.observe(viewLifecycleOwner) { count ->
             if (count > 0 && _binding != null) {
@@ -160,6 +202,8 @@ class LibraryFragment : Fragment() {
         updateShareLogsButton()
     }
 
+    private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUri != null
+
     private fun updateJmdictStatus() {
         if (_binding == null) return
         val count = Dictionary.entryCount()
@@ -171,25 +215,35 @@ class LibraryFragment : Fragment() {
 
     private fun updateShareLogsButton() {
         if (_binding == null) return
-        val hasLogs = BugLogger.hasLog(requireContext())
-        binding.btnShareLogs.visibility = if (hasLogs) View.VISIBLE else View.GONE
+        binding.btnShareLogs.visibility =
+            if (BugLogger.hasLog(requireContext())) View.VISIBLE else View.GONE
     }
 
     // ── Import ────────────────────────────────────────────────────────────────
 
     private fun updateImportButton() {
-        binding.btnImport.isEnabled = pendingJpUri != null && vm.isLoading.value != true
+        binding.btnImport.isEnabled = hasPendingJp() && vm.isLoading.value != true
     }
 
     private fun doImport() {
-        val jpUri = pendingJpUri ?: return
-        vm.importJpFolder(jpUri, pendingEnParentUri)
-        pendingJpUri = null
-        pendingEnParentUri = null
-        binding.btnJpFolder.text = "Select JP folder"
-        binding.tvJpFolder.text = ""
-        binding.btnEnFolder.text = "Select EN folder"
-        binding.tvEnFolder.text = ""
+        val enSource = pendingEnSourceUri
+        val jpFolder = pendingJpFolderUri
+        val jpZip    = pendingJpZipUri
+        when {
+            jpFolder != null -> vm.importJpFolder(jpFolder, enSource)
+            jpZip    != null -> vm.importJpZip(jpZip, enSource)
+            else -> return
+        }
+        // Reset state
+        pendingJpFolderUri = null
+        pendingJpZipUri    = null
+        pendingEnSourceUri = null
+        binding.btnJpFolder.text = "JP folder"
+        binding.btnJpZip.text    = "JP ZIP/CBZ"
+        binding.btnEnFolder.text = "EN folder"
+        binding.btnEnZip.text    = "EN ZIP/CBZ"
+        binding.tvJpFolder.text  = ""
+        binding.tvEnFolder.text  = ""
         binding.btnImport.isEnabled = false
     }
 
@@ -244,16 +298,13 @@ class LibraryFragment : Fragment() {
         CoroutineScope(Dispatchers.Main).launch {
             val count = withContext(Dispatchers.IO) {
                 try {
-                    // Stream-copy to private storage first (avoids double RAM usage)
                     Dictionary.copyFromUri(requireContext(), uri)
-                    // Parse from the saved file
                     Dictionary.loadFromFile(requireContext())
                 } catch (_: Exception) { 0 }
             }
             if (_binding != null) {
                 if (count > 0) {
                     binding.tvJmdictStatus.text = "JMdict · ${"%,d".format(count)} entries"
-                    // Notify other observers (e.g. if library is recreated)
                     (requireContext().applicationContext as MokuroApp)
                         .dictEntryCount.postValue(count)
                 } else {
@@ -266,5 +317,14 @@ class LibraryFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         _binding = null
+    }
+
+    companion object {
+        private val ZIP_MIME_TYPES = arrayOf(
+            "application/zip",
+            "application/x-cbz",
+            "application/octet-stream",
+            "*/*"
+        )
     }
 }

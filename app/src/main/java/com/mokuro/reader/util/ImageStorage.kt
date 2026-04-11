@@ -55,6 +55,21 @@ object ImageStorage {
         volumeDir(context, volumeId).deleteRecursively()
     }
 
+    /** Decode and save raw image bytes (e.g. from a zip entry) into app-private storage. */
+    fun saveImageBytes(context: Context, volumeId: String, pageIndex: Int, bytes: ByteArray): String? {
+        return try {
+            val file = File(volumeDir(context, volumeId), "page_%04d.jpg".format(pageIndex))
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            val inSample = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / 1440)
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = inSample }) ?: return null
+            FileOutputStream(file).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+            bmp.recycle()
+            file.absolutePath
+        } catch (_: Exception) { null }
+    }
+
     /** Save a thumbnail as JPEG. Used for bookmarks. */
     fun saveThumbnail(context: Context, volumeId: String, page: Int, bmp: Bitmap): String? {
         return try {
