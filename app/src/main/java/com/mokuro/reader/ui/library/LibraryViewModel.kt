@@ -66,32 +66,45 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Import a JP folder. [enSource] may be a parent folder (subdirs/zips auto-discovered),
-     * a single zip/cbz, or null.
+     * Import JP from a folder. Automatically detects:
+     *  - Single volume: the folder itself contains a .mokuro file
+     *  - Batch: the folder contains sub-folders (or .mokuro files whose imgPath
+     *    references a sub-folder), each representing one volume
+     *
+     * [enSource] is only used when exactly one JP volume is found.
      */
     fun importJpFolder(treeUri: Uri, enSource: Uri?) {
-        performImport(enSource) { ctx -> importJpFolderInternal(ctx, treeUri) }
+        performImport(enSource) { ctx -> importJpFolderSmart(ctx, treeUri) }
     }
 
     /**
-     * Import a JP zip/cbz archive containing a .mokuro file and images. [enSource] may be
-     * a parent folder, a single zip/cbz, or null.
+     * Import a JP zip/cbz archive containing a .mokuro file and images.
+     * [enSource] may be a parent folder, a single zip/cbz, or null.
      */
     fun importJpZip(zipUri: Uri, enSource: Uri?) {
-        performImport(enSource) { ctx -> importJpZipInternal(ctx, zipUri) }
+        performImport(enSource) { ctx -> listOf(importJpZipInternal(ctx, zipUri)) }
     }
 
-    private fun performImport(enSource: Uri?, buildJp: suspend (android.content.Context) -> VolumeListItem) {
+    /**
+     * Core import coroutine.  [buildJp] returns one or more JP volumes.
+     * EN pairing is only applied when exactly one JP volume was imported.
+     */
+    private fun performImport(
+        enSource: Uri?,
+        buildJp: suspend (android.content.Context) -> List<VolumeListItem>
+    ) {
         val ctx = getApplication<MokuroApp>()
         viewModelScope.launch {
             isLoading.value = true
             errorMessage.value = null
             try {
-                val jpEntry = withContext(Dispatchers.IO) { buildJp(ctx) }
+                val jpEntries = withContext(Dispatchers.IO) { buildJp(ctx) }
                 val items = volumes.value?.toMutableList() ?: mutableListOf()
-                items.add(jpEntry)
+                items.addAll(jpEntries)
 
-                if (enSource != null) {
+                if (jpEntries.size == 1 && enSource != null) {
+                    // Single volume → optionally pair EN
+                    val jpEntry = jpEntries[0]
                     val enEntry = withContext(Dispatchers.IO) {
                         if (isZipUri(ctx, enSource)) importEnSingleZip(ctx, enSource)
                         else importEnParentFolder(ctx, enSource)
@@ -106,6 +119,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     items[items.indexOfFirst { it.id == jpEntry.id }] = updatedJp
                     toastMessage.value = "Imported and paired (${enEntry.pageCount} pages)"
+                } else if (jpEntries.size > 1) {
+                    toastMessage.value = "${jpEntries.size} volumes imported"
                 } else {
                     toastMessage.value = "Volume added"
                 }
@@ -151,31 +166,97 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun unpairEn(jpId: String) = pairEn(jpId, emptyList())
 
-    // ── Internal import helpers ───────────────────────────────────────────────
+    // ── JP folder smart import ────────────────────────────────────────────────
 
-    private suspend fun importJpFolderInternal(ctx: android.content.Context, treeUri: Uri): VolumeListItem {
+    /**
+     * Auto-detect the folder structure and import accordingly:
+     *
+     *  • Folder has a .mokuro at its own root → single volume (images in same folder
+     *    or in a subfolder whose name matches the imgPath prefix)
+     *  • Folder has .mokuro files at root level but no image-subdir match → each
+     *    .mokuro is imported as a separate volume using sibling images
+     *  • Folder has subdirectories each containing a .mokuro → batch import, one
+     *    volume per subdir (sorted by name)
+     *  • Mix of root-level .mokuro files AND subdirs-with-.mokuro → import both
+     */
+    private suspend fun importJpFolderSmart(
+        ctx: android.content.Context,
+        treeUri: Uri
+    ): List<VolumeListItem> {
         val tree = DocumentFile.fromTreeUri(ctx, treeUri)
             ?: throw Exception("Cannot open folder")
-        val files = tree.listFiles()
+        val children = tree.listFiles()
 
-        val mokuroFile = files.firstOrNull {
-            it.name?.endsWith(".mokuro") == true ||
-            (it.name?.endsWith(".json") == true && it.name?.contains("jmdict", ignoreCase = true) == false)
-        } ?: throw Exception("No .mokuro file found in folder")
+        // Collect .mokuro files directly in this folder
+        val rootMokuroFiles = children
+            .filter { it.isMokuroFile() }
+            .sortedBy { it.name }
 
-        val jsonText = ctx.contentResolver.openInputStream(mokuroFile.uri)?.bufferedReader()?.readText()
-            ?: throw Exception("Cannot read .mokuro file")
+        // Collect subdirs that themselves contain a .mokuro
+        val volumeSubdirs = children
+            .filter { it.isDirectory && it.listFiles().any { f -> f.isMokuroFile() } }
+            .sortedBy { it.name }
+
+        if (rootMokuroFiles.isEmpty() && volumeSubdirs.isEmpty())
+            throw Exception("No .mokuro file found in folder or its sub-folders")
+
+        val results = mutableListOf<VolumeListItem>()
+
+        // Root-level .mokuro files: images may be alongside or in a named subdir
+        for (mokuro in rootMokuroFiles) {
+            results.add(importSingleJpVolume(ctx, mokuro, children))
+        }
+
+        // Sub-folder volumes
+        for (subdir in volumeSubdirs) {
+            val subFiles = subdir.listFiles()
+            val mokuro = subFiles.first { it.isMokuroFile() }
+            results.add(importSingleJpVolume(ctx, mokuro, subFiles))
+        }
+
+        return results
+    }
+
+    /**
+     * Import one JP volume from a .mokuro file.
+     *
+     * [siblingFiles] are the other files in the same directory as the .mokuro.
+     * If the .mokuro's first page imgPath contains a sub-folder prefix (e.g.
+     * `Vol1/001.jpg`), that sub-folder is searched among [siblingFiles] so the
+     * function handles the "mokuro stored one level above the images" layout.
+     */
+    private suspend fun importSingleJpVolume(
+        ctx: android.content.Context,
+        mokuroFile: DocumentFile,
+        siblingFiles: Array<DocumentFile>
+    ): VolumeListItem {
+        val jsonText = ctx.contentResolver.openInputStream(mokuroFile.uri)
+            ?.bufferedReader()?.readText()
+            ?: throw Exception("Cannot read ${mokuroFile.name}")
 
         val parsed = MokuroParser.parse(jsonText)
 
-        val imageFiles = files.filter { f ->
-            val mime = f.type ?: ""
-            mime.startsWith("image/") || f.name?.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) == true
-        }.sortedBy { it.name }
+        // Determine where images live: same dir as .mokuro, or in a named subdir
+        val firstImgPath = parsed.pages.firstOrNull()?.imgPath?.replace('\\', '/')
+        val imgSubdirName = firstImgPath
+            ?.takeIf { '/' in it }
+            ?.substringBefore('/')
+
+        val imageFiles: List<DocumentFile> = if (imgSubdirName != null) {
+            // .mokuro sits outside the images — find the matching subdir
+            val imgDir = siblingFiles.firstOrNull {
+                it.isDirectory && it.name?.equals(imgSubdirName, ignoreCase = true) == true
+            }
+            (imgDir?.listFiles() ?: siblingFiles)
+                .filter { it.isImageFile() }
+                .sortedBy { it.name }
+        } else {
+            siblingFiles.filter { it.isImageFile() }.sortedBy { it.name }
+        }
 
         val imageMap = imageFiles.associateBy { it.name?.lowercase() ?: "" }
-
         val id = "${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
+
         val pages = parsed.pages.mapIndexed { i, page ->
             val base = page.imgPath?.replace('\\', '/')?.substringAfterLast('/') ?: ""
             val file = imageMap[base.lowercase()] ?: imageFiles.getOrNull(i)
@@ -197,18 +278,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    // ── JP zip import ─────────────────────────────────────────────────────────
+
     /**
-     * Import a JP zip/cbz archive. The archive must contain a .mokuro JSON file and
-     * image files. Images are matched to mokuro page entries by filename, then by
-     * position as a fallback.
+     * Import a JP zip/cbz archive. Must contain a .mokuro JSON file and image files.
+     * Images are matched to mokuro page entries by filename, then by position as fallback.
+     * Entries are processed one-at-a-time to avoid OOM.
      */
     private suspend fun importJpZipInternal(ctx: android.content.Context, zipUri: Uri): VolumeListItem {
         val id = "${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
 
         var mokuroJson: String? = null
-        // Map lowercase filename → stored path (streamed one-at-a-time to avoid OOM)
-        val nameToPath = mutableMapOf<String, String>()
-        val orderedPaths = mutableListOf<String>() // in zip order for positional fallback
+        val nameToPath = mutableMapOf<String, String>()   // lowercase name → stored path
+        val orderedPaths = mutableListOf<String>()         // zip order, for positional fallback
         var imageCounter = 0
 
         ctx.contentResolver.openInputStream(zipUri)?.buffered()?.use { input ->
@@ -223,7 +305,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                              !name.contains("jmdict", ignoreCase = true)) -> {
                                 mokuroJson = zis.readBytes().decodeToString()
                             }
-                            name.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) -> {
+                            name.isImageName() -> {
                                 val bytes = zis.readBytes()
                                 val path = ImageStorage.saveImageBytes(ctx, id, imageCounter++, bytes)
                                 if (path != null) {
@@ -262,10 +344,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    // ── EN import ─────────────────────────────────────────────────────────────
+
     /**
      * Import an EN parent folder. Subdirectories and zip/cbz files (sorted alphabetically)
      * are each treated as one chapter; their images are merged in order into a single EN volume.
-     * If neither subdirs nor zips exist, the parent's images are used directly.
+     * If neither subdirs nor zips exist the parent's images are used directly.
      */
     private suspend fun importEnParentFolder(ctx: android.content.Context, parentUri: Uri): VolumeListItem {
         val id = "en_${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
@@ -276,30 +360,24 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             ?: throw Exception("Cannot open EN folder")
 
         val children = parentTree.listFiles()
-        val chapterDirs = children.filter { it.isDirectory }
-        val chapterZips = children.filter { it.isZipFile() }
-
-        // Mix dirs and zips sorted by name; fall back to the parent itself if empty
-        val chapterSources: List<DocumentFile> = (chapterDirs + chapterZips)
-            .sortedBy { it.name?.lowercase() }
-            .ifEmpty { listOf(parentTree) }
+        val chapterSources: List<DocumentFile> =
+            (children.filter { it.isDirectory } + children.filter { it.isZipFile() })
+                .sortedBy { it.name?.lowercase() }
+                .ifEmpty { listOf(parentTree) }
 
         val chapterNames = mutableListOf<String>()
 
         for (source in chapterSources) {
             chapterNames.add(source.name ?: "Chapter ${chapterNames.size + 1}")
             if (source.isDirectory) {
-                val imageFiles = source.listFiles().filter { f ->
-                    val mime = f.type ?: ""
-                    mime.startsWith("image/") ||
-                    f.name?.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) == true
-                }.sortedBy { it.name }
-                for (file in imageFiles) {
-                    val storedPath = ImageStorage.saveImage(ctx, id, globalIdx++, file.uri)
-                    allPages.add(MangaPage(file.name, storedPath, 844, 1200, emptyList()))
-                }
+                source.listFiles()
+                    .filter { it.isImageFile() }
+                    .sortedBy { it.name }
+                    .forEach { file ->
+                        val path = ImageStorage.saveImage(ctx, id, globalIdx++, file.uri)
+                        allPages.add(MangaPage(file.name, path, 844, 1200, emptyList()))
+                    }
             } else {
-                // zip/cbz chapter
                 globalIdx = readImagesFromZip(ctx, id, source.uri, allPages, globalIdx)
             }
         }
@@ -311,9 +389,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         return saveEnVolume(ctx, id, title, allPages)
     }
 
-    /**
-     * Import a single EN zip/cbz archive as one chapter (all images merged).
-     */
+    /** Import a single EN zip/cbz archive as one chapter. */
     private suspend fun importEnSingleZip(ctx: android.content.Context, zipUri: Uri): VolumeListItem {
         val id = "en_${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
         val allPages = mutableListOf<MangaPage>()
@@ -324,7 +400,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         return saveEnVolume(ctx, id, title, allPages)
     }
 
-    /** Stream images from a zip URI into [pages], returns the updated global index. */
+    /** Stream images from a zip URI into [pages]; returns the updated global index. */
     private fun readImagesFromZip(
         ctx: android.content.Context,
         volumeId: String,
@@ -340,17 +416,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 while (entry != null) {
                     if (!entry.isDirectory) {
                         val name = entry.name.replace('\\', '/').substringAfterLast('/')
-                        if (name.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE))) {
-                            entries.add(name to zis.readBytes())
-                        }
+                        if (name.isImageName()) entries.add(name to zis.readBytes())
                     }
                     entry = zis.nextEntry
                 }
             }
         }
         for ((name, bytes) in entries.sortedBy { it.first.lowercase() }) {
-            val storedPath = ImageStorage.saveImageBytes(ctx, volumeId, idx++, bytes)
-            pages.add(MangaPage(name, storedPath, 844, 1200, emptyList()))
+            val path = ImageStorage.saveImageBytes(ctx, volumeId, idx++, bytes)
+            pages.add(MangaPage(name, path, 844, 1200, emptyList()))
         }
         return idx
     }
@@ -374,7 +448,29 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
+    // ── DocumentFile / String extension helpers ───────────────────────────────
+
+    private fun DocumentFile.isMokuroFile(): Boolean {
+        val n = name ?: return false
+        return n.endsWith(".mokuro", ignoreCase = true) ||
+               (n.endsWith(".json", ignoreCase = true) && !n.contains("jmdict", ignoreCase = true))
+    }
+
+    private fun DocumentFile.isImageFile(): Boolean {
+        val mime = type ?: ""
+        if (mime.startsWith("image/")) return true
+        return name?.isImageName() == true
+    }
+
+    private fun DocumentFile.isZipFile(): Boolean {
+        val mime = type ?: ""
+        if (mime.contains("zip") || mime.contains("cbz")) return true
+        val n = name ?: return false
+        return n.endsWith(".zip", ignoreCase = true) || n.endsWith(".cbz", ignoreCase = true)
+    }
+
+    private fun String.isImageName() =
+        matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE))
 
     /** Returns true if the URI points to a zip or cbz file (by MIME type or extension). */
     private fun isZipUri(ctx: android.content.Context, uri: Uri): Boolean {
@@ -384,12 +480,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         return name.endsWith(".zip", ignoreCase = true) || name.endsWith(".cbz", ignoreCase = true)
     }
 
-    private fun DocumentFile.isZipFile(): Boolean {
-        val mime = type
-        if (mime != null && (mime.contains("zip") || mime.contains("cbz"))) return true
-        val n = name ?: return false
-        return n.endsWith(".zip", ignoreCase = true) || n.endsWith(".cbz", ignoreCase = true)
-    }
+    // ── DB deserialization helpers ────────────────────────────────────────────
 
     /**
      * Parse `pairedEnId` column which stores either:
