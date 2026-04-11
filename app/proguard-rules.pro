@@ -1,0 +1,4 @@
+-keep class com.mokuro.reader.model.** { *; }
+-keep class com.mokuro.reader.data.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*

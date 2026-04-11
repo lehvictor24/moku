@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Moku Reader</string>
+    <string name="library">Library</string>
+    <string name="reader">Reader</string>
+    <string name="sync_editor">Sync Editor</string>
+    <string name="no_volumes">No volumes yet.\nImport a manga folder above.</string>
+    <string name="no_bookmarks">No bookmarks yet.</string>
+    <string name="no_anchors">No anchors yet. Add one below.</string>
+    <string name="import_jp_folder">Select JP folder</string>
+    <string name="import_en_folder">Select EN folder (optional)</string>
+    <string name="import_btn">Import</string>
+    <string name="pair_en">+ Pair EN</string>
+    <string name="unpair_en">✕ Unpair</string>
+    <string name="add_bookmark">＋ Bookmark this page</string>
+    <string name="add_anchor">+ Add anchor</string>
+    <string name="ocr_on">文 ON</string>
+    <string name="ocr_off">文 OFF</string>
+</resources>
