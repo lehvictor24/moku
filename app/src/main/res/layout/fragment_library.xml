@@ -55,7 +55,7 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:layout_marginBottom="8dp">
+            android:layout_marginBottom="10dp">
 
             <Button
                 android:id="@+id/btn_jp_folder"
@@ -77,7 +77,27 @@
                 android:maxLines="1" />
         </LinearLayout>
 
-        <!-- EN folder row -->
+        <!-- EN chapters section label -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="EN chapters (optional)"
+            android:textColor="@color/text_dim"
+            android:textSize="10sp"
+            android:textAllCaps="true"
+            android:letterSpacing="0.08"
+            android:layout_marginBottom="6dp" />
+
+        <!-- EN selected folders list (populated dynamically) -->
+        <LinearLayout
+            android:id="@+id/ll_en_folders"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone" />
+
+        <!-- Add EN chapter button + clear -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -86,23 +106,22 @@
             android:layout_marginBottom="10dp">
 
             <Button
-                android:id="@+id/btn_en_folder"
+                android:id="@+id/btn_add_en_folder"
                 android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:text="Select EN folder (optional)"
-                android:textSize="12sp"
-                android:backgroundTint="@color/accent4"
-                android:layout_marginEnd="10dp" />
-
-            <TextView
-                android:id="@+id/tv_en_folder"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:textColor="@color/text_dim"
+                android:layout_height="36dp"
+                android:text="＋ Add EN chapter"
                 android:textSize="11sp"
-                android:ellipsize="end"
-                android:maxLines="1" />
+                android:backgroundTint="@color/accent4"
+                android:layout_marginEnd="8dp" />
+
+            <Button
+                android:id="@+id/btn_clear_en_folders"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:text="Clear"
+                android:textSize="11sp"
+                android:backgroundTint="@color/surface"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- Import button + spinner -->

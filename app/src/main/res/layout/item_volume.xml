@@ -96,40 +96,55 @@
                 android:progressBackgroundTint="@color/border"
                 android:layout_marginTop="6dp" />
 
-            <!-- Pair/Unpair buttons -->
+            <!-- Paired EN info label (shown when paired) -->
+            <TextView
+                android:id="@+id/tv_paired_en"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/accent4"
+                android:textSize="10sp"
+                android:layout_marginTop="5dp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone" />
+
+            <!-- Pair / Unpair buttons — plain TextView + custom bg (no Material minHeight) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
-                android:layout_marginTop="6dp">
+                android:gravity="center_vertical"
+                android:layout_marginTop="5dp">
 
-                <Button
+                <TextView
                     android:id="@+id/btn_pair_en"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="5dp"
                     android:text="+ Pair EN"
                     android:textSize="10sp"
-                    android:backgroundTint="@color/surface2"
-                    android:layout_marginEnd="6dp"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+                    android:textColor="@color/text_primary"
+                    android:background="@drawable/bg_compact_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:layout_marginEnd="6dp" />
 
-                <Button
+                <TextView
                     android:id="@+id/btn_unpair_en"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:insetTop="0dp"
-                    android:insetBottom="0dp"
-                    android:minHeight="0dp"
-                    android:paddingVertical="6dp"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="5dp"
                     android:text="✕ Unpair"
                     android:textSize="10sp"
-                    android:backgroundTint="@color/surface2"
-                    android:visibility="gone"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+                    android:textColor="@color/text_primary"
+                    android:background="@drawable/bg_compact_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
 

@@ -2,16 +2,20 @@ package com.mokuro.reader.ui.library
 
 import android.app.AlertDialog
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.R
 import com.mokuro.reader.databinding.FragmentLibraryBinding
 import com.mokuro.reader.util.Dictionary
@@ -27,16 +31,26 @@ class LibraryFragment : Fragment() {
     private val vm: LibraryViewModel by viewModels()
 
     private var pendingJpUri: Uri? = null
-    private var pendingEnUri: Uri? = null
+    private val pendingEnUris = mutableListOf<Uri>()
+
+    // Open the SAF picker with a hint pointing to internal storage root.
+    private fun internalStorageHint(): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:"
+                )
+            } catch (_: Exception) { null }
+        } else null
 
     private val jpFolderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            pendingJpUri = uri
             requireContext().contentResolver.takePersistableUriPermission(
                 uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+            pendingJpUri = uri
             binding.tvJpFolder.text = uri.lastPathSegment ?: "JP folder selected"
             binding.btnJpFolder.text = "✓ JP folder"
             updateImportButton()
@@ -47,12 +61,11 @@ class LibraryFragment : Fragment() {
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
-            pendingEnUri = uri
             requireContext().contentResolver.takePersistableUriPermission(
                 uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-            binding.tvEnFolder.text = uri.lastPathSegment ?: "EN folder selected"
-            binding.btnEnFolder.text = "✓ EN folder"
+            pendingEnUris.add(uri)
+            refreshEnFoldersList()
         }
     }
 
@@ -92,8 +105,12 @@ class LibraryFragment : Fragment() {
         binding.rvVolumes.layoutManager = LinearLayoutManager(requireContext())
         binding.rvVolumes.adapter = adapter
 
-        binding.btnJpFolder.setOnClickListener { jpFolderPicker.launch(null) }
-        binding.btnEnFolder.setOnClickListener { enFolderPicker.launch(null) }
+        binding.btnJpFolder.setOnClickListener    { jpFolderPicker.launch(internalStorageHint()) }
+        binding.btnAddEnFolder.setOnClickListener { enFolderPicker.launch(internalStorageHint()) }
+        binding.btnClearEnFolders.setOnClickListener {
+            pendingEnUris.clear()
+            refreshEnFoldersList()
+        }
         binding.btnImport.setOnClickListener { doImport() }
         binding.btnLoadJmdict.setOnClickListener {
             jmdictPicker.launch(arrayOf("application/json", "*/*"))
@@ -101,9 +118,10 @@ class LibraryFragment : Fragment() {
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
-            binding.tvEmpty.visibility    = if (items.isEmpty()) View.VISIBLE else View.GONE
-            binding.rvVolumes.visibility  = if (items.isEmpty()) View.GONE   else View.VISIBLE
-            binding.tvLibCount.text = if (items.isNotEmpty()) "${items.size} vol${if (items.size != 1) "s" else ""}" else ""
+            binding.tvEmpty.visibility   = if (items.isEmpty()) View.VISIBLE else View.GONE
+            binding.rvVolumes.visibility = if (items.isEmpty()) View.GONE   else View.VISIBLE
+            binding.tvLibCount.text = if (items.isNotEmpty())
+                "${items.size} vol${if (items.size != 1) "s" else ""}" else ""
         }
 
         vm.isLoading.observe(viewLifecycleOwner) { loading ->
@@ -112,15 +130,22 @@ class LibraryFragment : Fragment() {
         }
 
         vm.errorMessage.observe(viewLifecycleOwner) { msg ->
-            if (msg != null) {
-                Toast.makeText(requireContext(), "Error: $msg", Toast.LENGTH_LONG).show()
-            }
+            if (msg != null) Toast.makeText(requireContext(), "Error: $msg", Toast.LENGTH_LONG).show()
         }
 
         vm.toastMessage.observe(viewLifecycleOwner) { msg ->
             if (msg != null) {
                 Toast.makeText(requireContext(), msg, Toast.LENGTH_SHORT).show()
                 vm.toastMessage.value = null
+            }
+        }
+
+        // Observe the app-level LiveData so the label updates as soon as the
+        // background JMdict load (started in MokuroApp.onCreate) finishes.
+        val app = requireContext().applicationContext as MokuroApp
+        app.dictEntryCount.observe(viewLifecycleOwner) { count ->
+            if (count > 0 && _binding != null) {
+                binding.tvJmdictStatus.text = "JMdict · ${"%,d".format(count)} entries"
             }
         }
 
@@ -141,25 +166,50 @@ class LibraryFragment : Fragment() {
             "Mini dict (${count} words)"
     }
 
+    // ── EN folders list UI ────────────────────────────────────────────────────
+
+    private fun refreshEnFoldersList() {
+        val ll = binding.llEnFolders
+        ll.removeAllViews()
+        if (pendingEnUris.isEmpty()) {
+            ll.visibility = View.GONE
+            binding.btnClearEnFolders.visibility = View.GONE
+        } else {
+            ll.visibility = View.VISIBLE
+            binding.btnClearEnFolders.visibility = View.VISIBLE
+            pendingEnUris.forEachIndexed { idx, uri ->
+                val name = uri.lastPathSegment?.substringAfterLast(':')
+                    ?: uri.lastPathSegment
+                    ?: "Chapter ${idx + 1}"
+                val tv = TextView(requireContext()).apply {
+                    text = "  ${idx + 1}. $name"
+                    setTextColor(resources.getColor(R.color.text_dim, null))
+                    textSize = 11f
+                    setPadding(0, 3, 0, 3)
+                }
+                ll.addView(tv)
+            }
+        }
+    }
+
+    // ── Import ────────────────────────────────────────────────────────────────
+
     private fun updateImportButton() {
         binding.btnImport.isEnabled = pendingJpUri != null && vm.isLoading.value != true
     }
 
     private fun doImport() {
         val jpUri = pendingJpUri ?: return
-        vm.importJpFolder(jpUri, pendingEnUri)
-        resetImportUI()
-    }
-
-    private fun resetImportUI() {
+        vm.importJpFolder(jpUri, pendingEnUris.toList())
         pendingJpUri = null
-        pendingEnUri = null
+        pendingEnUris.clear()
         binding.btnJpFolder.text = "Select JP folder"
         binding.tvJpFolder.text = ""
-        binding.btnEnFolder.text = "Select EN folder (optional)"
-        binding.tvEnFolder.text = ""
+        refreshEnFoldersList()
         binding.btnImport.isEnabled = false
     }
+
+    // ── Pair picker (multi-select) ────────────────────────────────────────────
 
     private fun showPairPicker(jpId: String) {
         val allItems = vm.volumes.value ?: return
@@ -171,7 +221,7 @@ class LibraryFragment : Fragment() {
             return
         }
 
-        val names = candidates.map { "${it.title} ${it.volume}".trim() }.toTypedArray()
+        val names   = candidates.map { "${it.title} ${it.volume}".trim() }.toTypedArray()
         val checked = BooleanArray(candidates.size) { i -> candidates[i].id in currentItem.pairedEnIds }
 
         AlertDialog.Builder(requireContext())
@@ -185,22 +235,28 @@ class LibraryFragment : Fragment() {
             .show()
     }
 
+    // ── JMdict ────────────────────────────────────────────────────────────────
+
     private fun loadJmdict(uri: Uri) {
-        binding.tvJmdictStatus.text = "Loading JMdict…"
+        binding.tvJmdictStatus.text = "Copying JMdict…"
         CoroutineScope(Dispatchers.Main).launch {
             val count = withContext(Dispatchers.IO) {
                 try {
-                    val text = requireContext().contentResolver.openInputStream(uri)
-                        ?.bufferedReader()?.readText() ?: return@withContext 0
-                    val cnt = Dictionary.loadJmdict(text)
-                    if (cnt > 0) Dictionary.saveToFile(requireContext(), text)
-                    cnt
+                    // Stream-copy to private storage first (avoids double RAM usage)
+                    Dictionary.copyFromUri(requireContext(), uri)
+                    // Parse from the saved file
+                    Dictionary.loadFromFile(requireContext())
                 } catch (_: Exception) { 0 }
             }
             if (_binding != null) {
-                binding.tvJmdictStatus.text = if (count > 0)
-                    "JMdict · ${"%,d".format(count)} entries"
-                else "JMdict load failed"
+                if (count > 0) {
+                    binding.tvJmdictStatus.text = "JMdict · ${"%,d".format(count)} entries"
+                    // Notify other observers (e.g. if library is recreated)
+                    (requireContext().applicationContext as MokuroApp)
+                        .dictEntryCount.postValue(count)
+                } else {
+                    binding.tvJmdictStatus.text = "JMdict load failed"
+                }
             }
         }
     }

@@ -64,7 +64,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importJpFolder(treeUri: Uri, enTreeUri: Uri?) {
+    /**
+     * Import a JP folder. If [enTreeUris] is non-empty, all EN chapter folders
+     * are merged into a single EN volume and auto-paired to the new JP volume.
+     */
+    fun importJpFolder(treeUri: Uri, enTreeUris: List<Uri>) {
         val ctx = getApplication<MokuroApp>()
         viewModelScope.launch {
             isLoading.value = true
@@ -76,12 +80,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val items = volumes.value?.toMutableList() ?: mutableListOf()
                 items.add(jpEntry)
 
-                if (enTreeUri != null) {
+                if (enTreeUris.isNotEmpty()) {
                     val enEntry = withContext(Dispatchers.IO) {
-                        importEnFolderInternal(ctx, enTreeUri)
+                        importEnFoldersInternal(ctx, enTreeUris)
                     }
                     items.add(enEntry)
-                    // Auto-pair
+                    // Auto-pair the new EN volume
                     val meta = db.metaDao().getById(jpEntry.id)!!
                     val enIds = listOf(enEntry.id)
                     db.metaDao().insert(meta.copy(pairedEnId = gson.toJson(enIds)))
@@ -90,30 +94,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         pairedEnTitles = listOf(enEntry.title)
                     )
                     items[items.indexOfFirst { it.id == jpEntry.id }] = updatedJp
-                    toastMessage.value = "JP + EN imported and paired"
+                    val chapterWord = if (enTreeUris.size == 1) "chapter" else "${enTreeUris.size} chapters"
+                    toastMessage.value = "Imported and paired ($chapterWord)"
                 } else {
                     toastMessage.value = "Volume added"
                 }
                 volumes.value = items
-            } catch (e: Exception) {
-                errorMessage.value = e.message ?: "Import failed"
-            } finally {
-                isLoading.value = false
-            }
-        }
-    }
-
-    fun importEnFolder(treeUri: Uri) {
-        val ctx = getApplication<MokuroApp>()
-        viewModelScope.launch {
-            isLoading.value = true
-            try {
-                val enEntry = withContext(Dispatchers.IO) {
-                    importEnFolderInternal(ctx, treeUri)
-                }
-                val items = (volumes.value?.toMutableList() ?: mutableListOf()).also { it.add(enEntry) }
-                volumes.value = items
-                toastMessage.value = "EN volume added"
             } catch (e: Exception) {
                 errorMessage.value = e.message ?: "Import failed"
             } finally {
@@ -201,31 +187,43 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private suspend fun importEnFolderInternal(ctx: android.content.Context, treeUri: Uri): VolumeListItem {
-        val tree = DocumentFile.fromTreeUri(ctx, treeUri)
-            ?: throw Exception("Cannot open EN folder")
-        val folderName = tree.name ?: "EN Volume"
-        val imageFiles = tree.listFiles().filter { f ->
-            val mime = f.type ?: ""
-            mime.startsWith("image/") || f.name?.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) == true
-        }.sortedBy { it.name }
-
-        if (imageFiles.isEmpty()) throw Exception("No image files found in EN folder")
-
+    /**
+     * Import one or more EN chapter folders, merging all images (sorted by
+     * folder order then file name) into a single EN volume.
+     */
+    private suspend fun importEnFoldersInternal(ctx: android.content.Context, treeUris: List<Uri>): VolumeListItem {
         val id = "en_${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
-        val pages = imageFiles.mapIndexed { i, file ->
-            val storedPath = ImageStorage.saveImage(ctx, id, i, file.uri)
-            MangaPage(file.name, storedPath, 844, 1200, emptyList())
+        val allPages  = mutableListOf<MangaPage>()
+        val folderNames = mutableListOf<String>()
+        var globalIdx = 0
+
+        for (treeUri in treeUris) {
+            val tree = DocumentFile.fromTreeUri(ctx, treeUri) ?: continue
+            folderNames.add(tree.name ?: "Chapter ${folderNames.size + 1}")
+            val imageFiles = tree.listFiles().filter { f ->
+                val mime = f.type ?: ""
+                mime.startsWith("image/") ||
+                f.name?.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) == true
+            }.sortedBy { it.name }
+
+            for (file in imageFiles) {
+                val storedPath = ImageStorage.saveImage(ctx, id, globalIdx++, file.uri)
+                allPages.add(MangaPage(file.name, storedPath, 844, 1200, emptyList()))
+            }
         }
 
-        val pagesJson = gson.toJson(pages)
-        db.volumeDao().insert(Volume(id, folderName, "(EN)", pagesJson, true))
+        if (allPages.isEmpty()) throw Exception("No image files found in EN folder(s)")
+
+        val title = if (folderNames.size == 1) folderNames[0]
+                    else "${folderNames.first()} (+${folderNames.size - 1} more)"
+        val pagesJson = gson.toJson(allPages)
+        db.volumeDao().insert(Volume(id, title, "(EN)", pagesJson, true))
         db.metaDao().insert(VolumeMeta(id))
 
         return VolumeListItem(
-            id = id, title = folderName, volume = "(EN)",
-            coverPath = pages.firstOrNull()?.imgFilePath,
-            pageCount = pages.size, lastPage = 0,
+            id = id, title = title, volume = "(EN)",
+            coverPath = allPages.firstOrNull()?.imgFilePath,
+            pageCount = allPages.size, lastPage = 0,
             bookmarks = emptyList(), isEnglish = true,
             pairedEnIds = emptyList(), pairedEnTitles = emptyList(),
             syncAnchors = emptyList()
