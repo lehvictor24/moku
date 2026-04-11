@@ -65,10 +65,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Import a JP folder. If [enTreeUris] is non-empty, all EN chapter folders
-     * are merged into a single EN volume and auto-paired to the new JP volume.
+     * Import a JP folder. If [enParentUri] is set, the app auto-discovers all
+     * subdirectories inside it (sorted alphabetically) and merges their images
+     * into a single EN volume that is auto-paired to the new JP volume.
+     * If the parent has no subdirectories, it is treated as a single chapter.
      */
-    fun importJpFolder(treeUri: Uri, enTreeUris: List<Uri>) {
+    fun importJpFolder(treeUri: Uri, enParentUri: Uri?) {
         val ctx = getApplication<MokuroApp>()
         viewModelScope.launch {
             isLoading.value = true
@@ -80,9 +82,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 val items = volumes.value?.toMutableList() ?: mutableListOf()
                 items.add(jpEntry)
 
-                if (enTreeUris.isNotEmpty()) {
+                if (enParentUri != null) {
                     val enEntry = withContext(Dispatchers.IO) {
-                        importEnFoldersInternal(ctx, enTreeUris)
+                        importEnParentFolder(ctx, enParentUri)
                     }
                     items.add(enEntry)
                     // Auto-pair the new EN volume
@@ -94,8 +96,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         pairedEnTitles = listOf(enEntry.title)
                     )
                     items[items.indexOfFirst { it.id == jpEntry.id }] = updatedJp
-                    val chapterWord = if (enTreeUris.size == 1) "chapter" else "${enTreeUris.size} chapters"
-                    toastMessage.value = "Imported and paired ($chapterWord)"
+                    toastMessage.value = "Imported and paired (${enEntry.pageCount} pages)"
                 } else {
                     toastMessage.value = "Volume added"
                 }
@@ -188,19 +189,30 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Import one or more EN chapter folders, merging all images (sorted by
-     * folder order then file name) into a single EN volume.
+     * Import an EN parent folder. Subdirectories (sorted alphabetically) are
+     * treated as individual chapters; their images are merged in order into one
+     * EN volume. If no subdirectories exist the parent itself is the chapter.
      */
-    private suspend fun importEnFoldersInternal(ctx: android.content.Context, treeUris: List<Uri>): VolumeListItem {
+    private suspend fun importEnParentFolder(ctx: android.content.Context, parentUri: Uri): VolumeListItem {
         val id = "en_${System.currentTimeMillis()}_${(Math.random() * 1e9).toLong()}"
-        val allPages  = mutableListOf<MangaPage>()
-        val folderNames = mutableListOf<String>()
+        val allPages = mutableListOf<MangaPage>()
         var globalIdx = 0
 
-        for (treeUri in treeUris) {
-            val tree = DocumentFile.fromTreeUri(ctx, treeUri) ?: continue
-            folderNames.add(tree.name ?: "Chapter ${folderNames.size + 1}")
-            val imageFiles = tree.listFiles().filter { f ->
+        val parentTree = DocumentFile.fromTreeUri(ctx, parentUri)
+            ?: throw Exception("Cannot open EN folder")
+
+        // Collect chapter directories (subdirs) or fall back to the parent itself
+        val children = parentTree.listFiles()
+        val chapterDirs: List<DocumentFile> = children
+            .filter { it.isDirectory }
+            .sortedBy { it.name?.lowercase() }
+            .ifEmpty { listOf(parentTree) }
+
+        val chapterNames = mutableListOf<String>()
+
+        for (dir in chapterDirs) {
+            chapterNames.add(dir.name ?: "Chapter ${chapterNames.size + 1}")
+            val imageFiles = dir.listFiles().filter { f ->
                 val mime = f.type ?: ""
                 mime.startsWith("image/") ||
                 f.name?.matches(Regex(".*\\.(jpg|jpeg|png|webp|gif)", RegexOption.IGNORE_CASE)) == true
@@ -212,10 +224,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        if (allPages.isEmpty()) throw Exception("No image files found in EN folder(s)")
+        if (allPages.isEmpty()) throw Exception("No image files found in EN folder")
 
-        val title = if (folderNames.size == 1) folderNames[0]
-                    else "${folderNames.first()} (+${folderNames.size - 1} more)"
+        val title = if (chapterNames.size == 1) chapterNames[0]
+                    else "${chapterNames.first()} (+${chapterNames.size - 1} more)"
         val pagesJson = gson.toJson(allPages)
         db.volumeDao().insert(Volume(id, title, "(EN)", pagesJson, true))
         db.metaDao().insert(VolumeMeta(id))

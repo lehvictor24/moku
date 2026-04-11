@@ -1,0 +1,41 @@
+# Build outputs
+build/
+*/build/
+.gradle/
+captures/
+
+# Android Studio / IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+
+# Local configuration — never commit these
+local.properties
+gradle.properties.local
+
+# Signing keys — NEVER commit
+*.keystore
+*.jks
+release.keystore
+debug.keystore
+keystore.properties
+signing.properties
+
+# Secrets / environment
+*.env
+*.env.*
+secrets.xml
+google-services.json
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Windows
+Thumbs.db
+ehthumbs.db
+
+# Logs
+*.log

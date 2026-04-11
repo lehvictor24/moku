@@ -1,6 +1,7 @@
 package com.mokuro.reader.ui.library
 
 import android.app.AlertDialog
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -8,7 +9,6 @@ import android.provider.DocumentsContract
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.mokuro.reader.MokuroApp
 import com.mokuro.reader.R
 import com.mokuro.reader.databinding.FragmentLibraryBinding
+import com.mokuro.reader.util.BugLogger
 import com.mokuro.reader.util.Dictionary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,7 @@ class LibraryFragment : Fragment() {
     private val vm: LibraryViewModel by viewModels()
 
     private var pendingJpUri: Uri? = null
-    private val pendingEnUris = mutableListOf<Uri>()
+    private var pendingEnParentUri: Uri? = null
 
     // Open the SAF picker with a hint pointing to internal storage root.
     private fun internalStorageHint(): Uri? =
@@ -48,7 +49,7 @@ class LibraryFragment : Fragment() {
     ) { uri ->
         if (uri != null) {
             requireContext().contentResolver.takePersistableUriPermission(
-                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
             pendingJpUri = uri
             binding.tvJpFolder.text = uri.lastPathSegment ?: "JP folder selected"
@@ -62,10 +63,13 @@ class LibraryFragment : Fragment() {
     ) { uri ->
         if (uri != null) {
             requireContext().contentResolver.takePersistableUriPermission(
-                uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
-            pendingEnUris.add(uri)
-            refreshEnFoldersList()
+            pendingEnParentUri = uri
+            val label = uri.lastPathSegment?.substringAfterLast(':')
+                ?: uri.lastPathSegment ?: "EN folder selected"
+            binding.tvEnFolder.text = label
+            binding.btnEnFolder.text = "✓ EN folder"
         }
     }
 
@@ -106,15 +110,12 @@ class LibraryFragment : Fragment() {
         binding.rvVolumes.adapter = adapter
 
         binding.btnJpFolder.setOnClickListener    { jpFolderPicker.launch(internalStorageHint()) }
-        binding.btnAddEnFolder.setOnClickListener { enFolderPicker.launch(internalStorageHint()) }
-        binding.btnClearEnFolders.setOnClickListener {
-            pendingEnUris.clear()
-            refreshEnFoldersList()
-        }
-        binding.btnImport.setOnClickListener { doImport() }
-        binding.btnLoadJmdict.setOnClickListener {
+        binding.btnEnFolder.setOnClickListener    { enFolderPicker.launch(internalStorageHint()) }
+        binding.btnImport.setOnClickListener      { doImport() }
+        binding.btnLoadJmdict.setOnClickListener  {
             jmdictPicker.launch(arrayOf("application/json", "*/*"))
         }
+        binding.btnShareLogs.setOnClickListener   { shareLogs() }
 
         vm.volumes.observe(viewLifecycleOwner) { items ->
             adapter.submitList(items)
@@ -150,11 +151,13 @@ class LibraryFragment : Fragment() {
         }
 
         updateJmdictStatus()
+        updateShareLogsButton()
     }
 
     override fun onResume() {
         super.onResume()
         updateJmdictStatus()
+        updateShareLogsButton()
     }
 
     private fun updateJmdictStatus() {
@@ -166,30 +169,10 @@ class LibraryFragment : Fragment() {
             "Mini dict (${count} words)"
     }
 
-    // ── EN folders list UI ────────────────────────────────────────────────────
-
-    private fun refreshEnFoldersList() {
-        val ll = binding.llEnFolders
-        ll.removeAllViews()
-        if (pendingEnUris.isEmpty()) {
-            ll.visibility = View.GONE
-            binding.btnClearEnFolders.visibility = View.GONE
-        } else {
-            ll.visibility = View.VISIBLE
-            binding.btnClearEnFolders.visibility = View.VISIBLE
-            pendingEnUris.forEachIndexed { idx, uri ->
-                val name = uri.lastPathSegment?.substringAfterLast(':')
-                    ?: uri.lastPathSegment
-                    ?: "Chapter ${idx + 1}"
-                val tv = TextView(requireContext()).apply {
-                    text = "  ${idx + 1}. $name"
-                    setTextColor(resources.getColor(R.color.text_dim, null))
-                    textSize = 11f
-                    setPadding(0, 3, 0, 3)
-                }
-                ll.addView(tv)
-            }
-        }
+    private fun updateShareLogsButton() {
+        if (_binding == null) return
+        val hasLogs = BugLogger.hasLog(requireContext())
+        binding.btnShareLogs.visibility = if (hasLogs) View.VISIBLE else View.GONE
     }
 
     // ── Import ────────────────────────────────────────────────────────────────
@@ -200,12 +183,13 @@ class LibraryFragment : Fragment() {
 
     private fun doImport() {
         val jpUri = pendingJpUri ?: return
-        vm.importJpFolder(jpUri, pendingEnUris.toList())
+        vm.importJpFolder(jpUri, pendingEnParentUri)
         pendingJpUri = null
-        pendingEnUris.clear()
+        pendingEnParentUri = null
         binding.btnJpFolder.text = "Select JP folder"
         binding.tvJpFolder.text = ""
-        refreshEnFoldersList()
+        binding.btnEnFolder.text = "Select EN folder"
+        binding.tvEnFolder.text = ""
         binding.btnImport.isEnabled = false
     }
 
@@ -233,6 +217,24 @@ class LibraryFragment : Fragment() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    // ── Bug log sharing ───────────────────────────────────────────────────────
+
+    private fun shareLogs() {
+        val ctx = requireContext()
+        if (!BugLogger.hasLog(ctx)) {
+            Toast.makeText(ctx, "No crash logs", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val uri = BugLogger.getShareUri(ctx)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "moku crash log")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Share crash log"))
     }
 
     // ── JMdict ────────────────────────────────────────────────────────────────
