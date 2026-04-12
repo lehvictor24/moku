@@ -70,6 +70,15 @@
             android:layout_marginBottom="10dp">
 
             <Button
+                android:id="@+id/btn_jp_mokuro"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text=".mokuro"
+                android:textSize="11sp"
+                android:backgroundTint="@color/accent"
+                android:layout_marginEnd="6dp" />
+
+            <Button
                 android:id="@+id/btn_jp_folder"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"

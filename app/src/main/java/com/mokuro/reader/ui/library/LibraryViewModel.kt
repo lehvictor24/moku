@@ -462,6 +462,60 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         performImport(enSource) { ctx -> zipUris.map { importJpZipInternal(ctx, it) } }
     }
 
+    /**
+     * Import a JP volume from a standalone .mokuro file whose images may live in a separate folder.
+     * [imagesFolderUri] is the tree URI of the images folder, or null if the images are expected
+     * to be in the same directory as the .mokuro (in which case the import proceeds with an empty
+     * sibling list and all pages will have no stored path).
+     */
+    fun importJpMokuro(mokuroUri: Uri, imagesFolderUri: Uri?, enSource: Uri?) {
+        performImport(enSource) { ctx ->
+            listOf(importJpMokuroInternal(ctx, mokuroUri, imagesFolderUri))
+        }
+    }
+
+    private suspend fun importJpMokuroInternal(
+        ctx: android.content.Context,
+        mokuroUri: Uri,
+        imagesFolderUri: Uri?
+    ): VolumeListItem {
+        val mokuroFile = DocumentFile.fromSingleUri(ctx, mokuroUri)
+            ?: throw Exception("Cannot open .mokuro file")
+        val siblingFiles: Array<DocumentFile> = if (imagesFolderUri != null) {
+            DocumentFile.fromTreeUri(ctx, imagesFolderUri)?.listFiles() ?: emptyArray()
+        } else {
+            emptyArray()
+        }
+        return importSingleJpVolume(ctx, mokuroFile, siblingFiles)
+    }
+
+    /**
+     * Import an EN volume without any JP source.
+     * [enSourceUri] may be a parent folder (subdirs/zips are auto-detected as chapters)
+     * or a single zip/cbz archive.
+     */
+    fun importEnOnly(enSourceUri: Uri) {
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            isLoading.value = true
+            errorMessage.value = null
+            try {
+                val enEntry = withContext(Dispatchers.IO) {
+                    if (isZipUri(ctx, enSourceUri)) importEnSingleZip(ctx, enSourceUri)
+                    else importEnParentFolder(ctx, enSourceUri)
+                }
+                val items = volumes.value?.toMutableList() ?: mutableListOf()
+                items.add(enEntry)
+                volumes.value = items
+                toastMessage.value = "EN volume imported (${enEntry.pageCount} pages)"
+            } catch (e: Exception) {
+                errorMessage.value = e.message ?: "Import failed"
+            } finally {
+                isLoading.value = false
+            }
+        }
+    }
+
     private suspend fun importFromSource(ctx: android.content.Context, source: JpSource): VolumeListItem =
         when (source) {
             is JpSource.Folder -> importSingleJpVolume(ctx, source.mokuro, source.siblings)

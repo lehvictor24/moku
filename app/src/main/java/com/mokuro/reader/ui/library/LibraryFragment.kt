@@ -36,6 +36,7 @@ class LibraryFragment : Fragment() {
     // JP source: exactly one of these is set when an import is ready
     private var pendingJpFolderUri: Uri? = null
     private var pendingJpZipUris: List<Uri> = emptyList()
+    private var pendingJpMokuroUri: Uri? = null
 
     // EN source: folder (with auto-discovered subdirs/zips) OR a single zip
     private var pendingEnSourceUri: Uri? = null
@@ -49,7 +50,7 @@ class LibraryFragment : Fragment() {
             } catch (_: Exception) { null }
         } else null
 
-    // JP folder picker
+    // JP folder picker — doubles as "Images folder" picker when a .mokuro is already selected
     private val jpFolderPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -58,10 +59,37 @@ class LibraryFragment : Fragment() {
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
             pendingJpFolderUri = uri
+            if (pendingJpMokuroUri != null) {
+                // .mokuro already chosen — this folder provides the images
+                binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                    ?: "Images folder selected"
+                binding.btnJpFolder.text = "✓ Images folder"
+            } else {
+                pendingJpZipUris = emptyList()
+                binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
+                    ?: "JP folder selected"
+                binding.btnJpFolder.text = "✓ JP folder"
+                binding.btnJpZip.text = "JP ZIP/CBZ"
+            }
+            updateImportButton()
+        }
+    }
+
+    // .mokuro file picker — used when the .mokuro file lives outside the images folder
+    private val jpMokuroPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            requireContext().contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            pendingJpMokuroUri = uri
             pendingJpZipUris = emptyList()
-            binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
-                ?: "JP folder selected"
-            binding.btnJpFolder.text = "✓ JP folder"
+            pendingJpFolderUri = null
+            val filename = uri.lastPathSegment?.substringAfterLast('/') ?: ".mokuro"
+            binding.tvJpFolder.text = "$filename · pick Images folder →"
+            binding.btnJpMokuro.text = "✓ .mokuro"
+            binding.btnJpFolder.text = "Images folder"
             binding.btnJpZip.text = "JP ZIP/CBZ"
             updateImportButton()
         }
@@ -79,11 +107,13 @@ class LibraryFragment : Fragment() {
             }
             pendingJpZipUris = uris
             pendingJpFolderUri = null
+            pendingJpMokuroUri = null
             binding.tvJpFolder.text = if (uris.size == 1)
                 uris[0].lastPathSegment?.substringAfterLast('/') ?: "1 ZIP"
             else "${uris.size} ZIPs selected"
             binding.btnJpZip.text = "✓ JP ZIP/CBZ"
             binding.btnJpFolder.text = "JP folder"
+            binding.btnJpMokuro.text = ".mokuro"
             updateImportButton()
         }
     }
@@ -101,6 +131,7 @@ class LibraryFragment : Fragment() {
                 ?: "EN folder selected"
             binding.btnEnFolder.text = "✓ EN folder"
             binding.btnEnZip.text = "EN ZIP/CBZ"
+            updateImportButton()
         }
     }
 
@@ -117,6 +148,7 @@ class LibraryFragment : Fragment() {
                 ?: "ZIP selected"
             binding.btnEnZip.text = "✓ EN ZIP/CBZ"
             binding.btnEnFolder.text = "EN folder"
+            updateImportButton()
         }
     }
 
@@ -174,6 +206,7 @@ class LibraryFragment : Fragment() {
         binding.rvVolumes.layoutManager = LinearLayoutManager(requireContext())
         binding.rvVolumes.adapter = adapter
 
+        binding.btnJpMokuro.setOnClickListener    { jpMokuroPicker.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }
         binding.btnJpFolder.setOnClickListener   { jpFolderPicker.launch(internalStorageHint()) }
         binding.btnJpZip.setOnClickListener      { jpZipPicker.launch(ZIP_MIME_TYPES) }
         binding.btnEnFolder.setOnClickListener   { enFolderPicker.launch(internalStorageHint()) }
@@ -201,7 +234,7 @@ class LibraryFragment : Fragment() {
 
         vm.isLoading.observe(viewLifecycleOwner) { loading ->
             binding.progressImport.visibility = if (loading) View.VISIBLE else View.GONE
-            binding.btnImport.isEnabled = !loading && hasPendingJp()
+            binding.btnImport.isEnabled = !loading && hasPendingImport()
         }
 
         vm.errorMessage.observe(viewLifecycleOwner) { msg ->
@@ -259,7 +292,11 @@ class LibraryFragment : Fragment() {
         updateBackupInfo()
     }
 
-    private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUris.isNotEmpty()
+    private fun hasPendingJp() =
+        pendingJpFolderUri != null || pendingJpZipUris.isNotEmpty() || pendingJpMokuroUri != null
+
+    /** Returns true when there is enough source material to start an import (JP or EN-only). */
+    private fun hasPendingImport() = hasPendingJp() || pendingEnSourceUri != null
 
     private fun updateJmdictStatus() {
         if (_binding == null) return
@@ -289,17 +326,23 @@ class LibraryFragment : Fragment() {
     // ── Import ────────────────────────────────────────────────────────────────
 
     private fun updateImportButton() {
-        binding.btnImport.isEnabled = hasPendingJp() && vm.isLoading.value != true
+        binding.btnImport.isEnabled = hasPendingImport() && vm.isLoading.value != true
     }
 
     private fun doImport() {
-        val enSource  = pendingEnSourceUri
-        val jpFolder  = pendingJpFolderUri
-        val jpZips    = pendingJpZipUris
+        val enSource   = pendingEnSourceUri
+        val mokuroUri  = pendingJpMokuroUri
+        val jpFolder   = pendingJpFolderUri
+        val jpZips     = pendingJpZipUris
         when {
+            // .mokuro file + optional images folder
+            mokuroUri != null   -> vm.importJpMokuro(mokuroUri, jpFolder, enSource)
+            // Regular JP folder (auto-detects .mokuro inside)
             jpFolder != null    -> vm.importJpFolder(jpFolder, enSource)
             jpZips.size == 1    -> vm.importJpZip(jpZips[0], enSource)
             jpZips.size > 1     -> vm.importJpZips(jpZips, enSource)
+            // EN-only — no JP source at all
+            enSource != null    -> vm.importEnOnly(enSource)
             else -> return
         }
         resetImportState()
@@ -308,7 +351,9 @@ class LibraryFragment : Fragment() {
     private fun resetImportState() {
         pendingJpFolderUri = null
         pendingJpZipUris   = emptyList()
+        pendingJpMokuroUri = null
         pendingEnSourceUri = null
+        binding.btnJpMokuro.text = ".mokuro"
         binding.btnJpFolder.text = "JP folder"
         binding.btnJpZip.text    = "JP ZIP/CBZ"
         binding.btnEnFolder.text = "EN folder"
