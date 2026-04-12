@@ -272,8 +272,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     // ── Scan internals ────────────────────────────────────────────────────────
 
     private sealed class JpSource {
-        data class Folder(val mokuro: DocumentFile, val siblings: Array<DocumentFile>) : JpSource()
-        data class Zip(val file: DocumentFile) : JpSource()
+        abstract val displayName: String
+        data class Folder(val mokuro: DocumentFile, val siblings: Array<DocumentFile>) : JpSource() {
+            override val displayName get() = mokuro.name?.substringBeforeLast('.') ?: "Volume"
+        }
+        data class Zip(val file: DocumentFile) : JpSource() {
+            override val displayName get() = file.name?.substringBeforeLast('.') ?: "Archive"
+        }
     }
 
     private suspend fun scanDirectoryInternal(
@@ -382,11 +387,51 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Import a JP folder (tree URI) containing .mokuro file(s) and images.
-     * [enSource] may be a parent folder, a single zip/cbz, or null.
+     * Import a JP folder. Scans first to detect all volumes:
+     *  • Single volume found → imports directly without a dialog.
+     *  • Multiple volumes found → posts names to [multiSelectPrompt]; the Fragment shows a
+     *    multi-choice dialog and calls [importSelectedSources] with the chosen indices.
      */
     fun importJpFolder(treeUri: Uri, enSource: Uri?) {
-        performImport(enSource) { ctx -> importJpFolderSmart(ctx, treeUri) }
+        val ctx = getApplication<MokuroApp>()
+        viewModelScope.launch {
+            isLoading.value = true
+            errorMessage.value = null
+            val sources = try {
+                withContext(Dispatchers.IO) { detectJpSources(ctx, treeUri) }
+            } catch (e: Exception) {
+                errorMessage.value = e.message ?: "Scan failed"
+                isLoading.value = false
+                return@launch
+            }
+            when {
+                sources.isEmpty() -> {
+                    errorMessage.value = "No .mokuro file found in folder or its sub-folders"
+                    isLoading.value = false
+                }
+                sources.size == 1 -> {
+                    isLoading.value = false
+                    performImport(enSource) { c -> listOf(importFromSource(c, sources[0])) }
+                }
+                else -> {
+                    _pendingMultiSelectSources = sources
+                    _pendingEnSource = enSource
+                    multiSelectPrompt.value = sources.map { it.displayName }
+                    isLoading.value = false
+                }
+            }
+        }
+    }
+
+    /** Called after the user confirms their selection in the multi-volume dialog. */
+    fun importSelectedSources(indices: List<Int>) {
+        val selected = indices.map { _pendingMultiSelectSources[it] }
+        val enSource = _pendingEnSource
+        _pendingMultiSelectSources = emptyList()
+        _pendingEnSource = null
+        multiSelectPrompt.value = null
+        if (selected.isEmpty()) return
+        performImport(enSource) { ctx -> selected.map { importFromSource(ctx, it) } }
     }
 
     /**
@@ -395,6 +440,43 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun importJpZip(zipUri: Uri, enSource: Uri?) {
         performImport(enSource) { ctx -> listOf(importJpZipInternal(ctx, zipUri)) }
+    }
+
+    /** Import multiple JP zip/cbz archives at once (user picked several files). */
+    fun importJpZips(zipUris: List<Uri>, enSource: Uri?) {
+        performImport(enSource) { ctx -> zipUris.map { importJpZipInternal(ctx, it) } }
+    }
+
+    private suspend fun importFromSource(ctx: android.content.Context, source: JpSource): VolumeListItem =
+        when (source) {
+            is JpSource.Folder -> importSingleJpVolume(ctx, source.mokuro, source.siblings)
+            is JpSource.Zip    -> importJpZipInternal(ctx, source.file.uri)
+        }
+
+    /** Scan [treeUri] and return all detected JP sources without importing anything. */
+    private fun detectJpSources(ctx: android.content.Context, treeUri: Uri): List<JpSource> {
+        val tree = DocumentFile.fromTreeUri(ctx, treeUri)
+            ?: throw Exception("Cannot open folder")
+        val children = tree.listFiles()
+        val sources = mutableListOf<JpSource>()
+
+        // Root-level .mokuro files (images may be siblings or in a named subdir)
+        children.filter { it.isMokuroFile() }.sortedBy { it.name }
+            .forEach { m -> sources.add(JpSource.Folder(m, children)) }
+
+        // Subdirs that each contain a .mokuro
+        children.filter { it.isDirectory }.sortedBy { it.name }.forEach { subdir ->
+            val sub = subdir.listFiles()
+            val mokuro = sub.firstOrNull { it.isMokuroFile() }
+            if (mokuro != null) sources.add(JpSource.Folder(mokuro, sub))
+        }
+
+        // Zip/CBZ files classified as JP (reads only entry names, no image decoding)
+        children.filter { it.isZipFile() }.sortedBy { it.name }.forEach { zip ->
+            if (classifyZip(ctx, zip.uri) == ZipClass.JP) sources.add(JpSource.Zip(zip))
+        }
+
+        return sources
     }
 
     /**
@@ -484,6 +566,15 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
      *  instead the URI is returned via [backupUri] LiveData. */
     val backupUri = MutableLiveData<android.net.Uri?>(null)
 
+    /**
+     * Posted when a JP folder contains multiple volumes so the user can choose which to import.
+     * Each string is the display name of one detected volume. The Fragment observes this to show
+     * a multi-choice dialog, then calls [importSelectedSources] with the chosen indices.
+     */
+    val multiSelectPrompt = MutableLiveData<List<String>?>(null)
+    private var _pendingMultiSelectSources: List<JpSource> = emptyList()
+    private var _pendingEnSource: Uri? = null
+
     fun createBackup() {
         val ctx = getApplication<MokuroApp>()
         viewModelScope.launch {
@@ -518,53 +609,14 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── JP folder smart import ────────────────────────────────────────────────
 
-    /**
-     * Auto-detect the folder structure and import accordingly:
-     *
-     *  • Folder has a .mokuro at its own root → single volume (images in same folder
-     *    or in a subfolder whose name matches the imgPath prefix)
-     *  • Folder has .mokuro files at root level but no image-subdir match → each
-     *    .mokuro is imported as a separate volume using sibling images
-     *  • Folder has subdirectories each containing a .mokuro → batch import, one
-     *    volume per subdir (sorted by name)
-     *  • Mix of root-level .mokuro files AND subdirs-with-.mokuro → import both
-     */
+    /** Import all detected JP volumes from [treeUri] without a selection dialog. */
     private suspend fun importJpFolderSmart(
         ctx: android.content.Context,
         treeUri: Uri
     ): List<VolumeListItem> {
-        val tree = DocumentFile.fromTreeUri(ctx, treeUri)
-            ?: throw Exception("Cannot open folder")
-        val children = tree.listFiles()
-
-        // Collect .mokuro files directly in this folder
-        val rootMokuroFiles = children
-            .filter { it.isMokuroFile() }
-            .sortedBy { it.name }
-
-        // Collect subdirs that themselves contain a .mokuro
-        val volumeSubdirs = children
-            .filter { it.isDirectory && it.listFiles().any { f -> f.isMokuroFile() } }
-            .sortedBy { it.name }
-
-        if (rootMokuroFiles.isEmpty() && volumeSubdirs.isEmpty())
-            throw Exception("No .mokuro file found in folder or its sub-folders")
-
-        val results = mutableListOf<VolumeListItem>()
-
-        // Root-level .mokuro files: images may be alongside or in a named subdir
-        for (mokuro in rootMokuroFiles) {
-            results.add(importSingleJpVolume(ctx, mokuro, children))
-        }
-
-        // Sub-folder volumes
-        for (subdir in volumeSubdirs) {
-            val subFiles = subdir.listFiles()
-            val mokuro = subFiles.first { it.isMokuroFile() }
-            results.add(importSingleJpVolume(ctx, mokuro, subFiles))
-        }
-
-        return results
+        val sources = detectJpSources(ctx, treeUri)
+        if (sources.isEmpty()) throw Exception("No .mokuro file found in folder or its sub-folders")
+        return sources.map { importFromSource(ctx, it) }
     }
 
     /**

@@ -33,9 +33,9 @@ class LibraryFragment : Fragment() {
     private val binding get() = _binding!!
     private val vm: LibraryViewModel by viewModels()
 
-    // JP source: exactly one of these is non-null when an import is ready
+    // JP source: exactly one of these is set when an import is ready
     private var pendingJpFolderUri: Uri? = null
-    private var pendingJpZipUri: Uri? = null
+    private var pendingJpZipUris: List<Uri> = emptyList()
 
     // EN source: folder (with auto-discovered subdirs/zips) OR a single zip
     private var pendingEnSourceUri: Uri? = null
@@ -58,7 +58,7 @@ class LibraryFragment : Fragment() {
                 uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
             pendingJpFolderUri = uri
-            pendingJpZipUri = null
+            pendingJpZipUris = emptyList()
             binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
                 ?: "JP folder selected"
             binding.btnJpFolder.text = "✓ JP folder"
@@ -67,18 +67,21 @@ class LibraryFragment : Fragment() {
         }
     }
 
-    // JP zip/cbz file picker
+    // JP zip/cbz multi-file picker — hold to select multiple files in the system picker
     private val jpZipPicker = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            requireContext().contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-            pendingJpZipUri = uri
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            for (uri in uris) {
+                requireContext().contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            pendingJpZipUris = uris
             pendingJpFolderUri = null
-            binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
-                ?: "ZIP selected"
+            binding.tvJpFolder.text = if (uris.size == 1)
+                uris[0].lastPathSegment?.substringAfterLast('/') ?: "1 ZIP"
+            else "${uris.size} ZIPs selected"
             binding.btnJpZip.text = "✓ JP ZIP/CBZ"
             binding.btnJpFolder.text = "JP folder"
             updateImportButton()
@@ -242,6 +245,10 @@ class LibraryFragment : Fragment() {
                 binding.btnSetWatch.text = "Set folder"
             }
         }
+
+        vm.multiSelectPrompt.observe(viewLifecycleOwner) { names ->
+            if (names != null && _binding != null) showJpSourcePicker(names)
+        }
     }
 
     override fun onResume() {
@@ -252,7 +259,7 @@ class LibraryFragment : Fragment() {
         updateBackupInfo()
     }
 
-    private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUri != null
+    private fun hasPendingJp() = pendingJpFolderUri != null || pendingJpZipUris.isNotEmpty()
 
     private fun updateJmdictStatus() {
         if (_binding == null) return
@@ -286,17 +293,21 @@ class LibraryFragment : Fragment() {
     }
 
     private fun doImport() {
-        val enSource = pendingEnSourceUri
-        val jpFolder = pendingJpFolderUri
-        val jpZip    = pendingJpZipUri
+        val enSource  = pendingEnSourceUri
+        val jpFolder  = pendingJpFolderUri
+        val jpZips    = pendingJpZipUris
         when {
-            jpFolder != null -> vm.importJpFolder(jpFolder, enSource)
-            jpZip    != null -> vm.importJpZip(jpZip, enSource)
+            jpFolder != null    -> vm.importJpFolder(jpFolder, enSource)
+            jpZips.size == 1    -> vm.importJpZip(jpZips[0], enSource)
+            jpZips.size > 1     -> vm.importJpZips(jpZips, enSource)
             else -> return
         }
-        // Reset state
+        resetImportState()
+    }
+
+    private fun resetImportState() {
         pendingJpFolderUri = null
-        pendingJpZipUri    = null
+        pendingJpZipUris   = emptyList()
         pendingEnSourceUri = null
         binding.btnJpFolder.text = "JP folder"
         binding.btnJpZip.text    = "JP ZIP/CBZ"
@@ -305,6 +316,28 @@ class LibraryFragment : Fragment() {
         binding.tvJpFolder.text  = ""
         binding.tvEnFolder.text  = ""
         binding.btnImport.isEnabled = false
+    }
+
+    // ── Volume source picker (shown when folder has multiple volumes) ──────────
+
+    private fun showJpSourcePicker(names: List<String>) {
+        val checked = BooleanArray(names.size) { true }   // all ticked by default
+        AlertDialog.Builder(requireContext())
+            .setTitle("Select volumes to import (${names.size} found)")
+            .setMultiChoiceItems(names.toTypedArray(), checked) { _, i, isChecked ->
+                checked[i] = isChecked
+            }
+            .setPositiveButton("Import selected") { _, _ ->
+                val indices = checked.indices.filter { checked[it] }
+                vm.importSelectedSources(indices)
+                resetImportState()
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                vm.importSelectedSources(emptyList())   // clears pending state in VM
+                resetImportState()
+            }
+            .setCancelable(false)
+            .show()
     }
 
     // ── Pair picker (multi-select) ────────────────────────────────────────────
