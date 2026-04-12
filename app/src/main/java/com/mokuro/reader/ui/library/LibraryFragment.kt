@@ -11,6 +11,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import androidx.navigation.fragment.findNavController
@@ -69,7 +71,7 @@ class LibraryFragment : Fragment() {
                 binding.tvJpFolder.text = uri.lastPathSegment?.substringAfterLast(':')
                     ?: "JP folder selected"
                 binding.btnJpFolder.text = "✓ JP folder"
-                binding.btnJpZip.text = "JP ZIP/CBZ"
+                binding.btnJpZip.text = "JP ZIP"
             }
             updateImportButton()
         }
@@ -90,7 +92,7 @@ class LibraryFragment : Fragment() {
             binding.tvJpFolder.text = "$filename · pick Images folder →"
             binding.btnJpMokuro.text = "✓ .mokuro"
             binding.btnJpFolder.text = "Images folder"
-            binding.btnJpZip.text = "JP ZIP/CBZ"
+            binding.btnJpZip.text = "JP ZIP"
             updateImportButton()
         }
     }
@@ -111,7 +113,7 @@ class LibraryFragment : Fragment() {
             binding.tvJpFolder.text = if (uris.size == 1)
                 uris[0].lastPathSegment?.substringAfterLast('/') ?: "1 ZIP"
             else "${uris.size} ZIPs selected"
-            binding.btnJpZip.text = "✓ JP ZIP/CBZ"
+            binding.btnJpZip.text = "✓ JP ZIP"
             binding.btnJpFolder.text = "JP folder"
             binding.btnJpMokuro.text = ".mokuro"
             updateImportButton()
@@ -130,7 +132,7 @@ class LibraryFragment : Fragment() {
             binding.tvEnFolder.text = uri.lastPathSegment?.substringAfterLast(':')
                 ?: "EN folder selected"
             binding.btnEnFolder.text = "✓ EN folder"
-            binding.btnEnZip.text = "EN ZIP/CBZ"
+            binding.btnEnZip.text = "EN ZIP"
             updateImportButton()
         }
     }
@@ -146,7 +148,7 @@ class LibraryFragment : Fragment() {
             pendingEnSourceUri = uri
             binding.tvEnFolder.text = uri.lastPathSegment?.substringAfterLast(':')
                 ?: "ZIP selected"
-            binding.btnEnZip.text = "✓ EN ZIP/CBZ"
+            binding.btnEnZip.text = "✓ EN ZIP"
             binding.btnEnFolder.text = "EN folder"
             updateImportButton()
         }
@@ -206,6 +208,7 @@ class LibraryFragment : Fragment() {
         binding.rvVolumes.layoutManager = LinearLayoutManager(requireContext())
         binding.rvVolumes.adapter = adapter
 
+        binding.btnMenu.setOnClickListener         { binding.drawerLayout.openDrawer(GravityCompat.START) }
         binding.btnJpMokuro.setOnClickListener    { jpMokuroPicker.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }
         binding.btnJpFolder.setOnClickListener   { jpFolderPicker.launch(internalStorageHint()) }
         binding.btnJpZip.setOnClickListener      { jpZipPicker.launch(ZIP_MIME_TYPES) }
@@ -355,12 +358,13 @@ class LibraryFragment : Fragment() {
         pendingEnSourceUri = null
         binding.btnJpMokuro.text = ".mokuro"
         binding.btnJpFolder.text = "JP folder"
-        binding.btnJpZip.text    = "JP ZIP/CBZ"
+        binding.btnJpZip.text    = "JP ZIP"
         binding.btnEnFolder.text = "EN folder"
-        binding.btnEnZip.text    = "EN ZIP/CBZ"
+        binding.btnEnZip.text    = "EN ZIP"
         binding.tvJpFolder.text  = ""
         binding.tvEnFolder.text  = ""
         binding.btnImport.isEnabled = false
+        binding.drawerLayout.closeDrawer(GravityCompat.START)
     }
 
     // ── Volume source picker (shown when folder has multiple volumes) ──────────
