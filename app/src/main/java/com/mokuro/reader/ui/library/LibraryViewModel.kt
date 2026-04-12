@@ -18,6 +18,7 @@ import com.mokuro.reader.model.VolumeListItem
 import com.mokuro.reader.util.BackupManager
 import com.mokuro.reader.util.ImageStorage
 import com.mokuro.reader.util.MokuroParser
+import com.mokuro.reader.util.NameParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -167,7 +168,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val sub = child.listFiles()
                     val mokuro = sub.firstOrNull { it.isMokuroFile() }
                     if (mokuro != null) {
-                        jpSources.add(JpSource.Folder(mokuro, sub))
+                        jpSources.add(JpSource.Folder(mokuro, sub, name))
                         newNames.add(name)
                     }
                     // EN-only dirs skipped in watch mode; user can pair manually
@@ -273,11 +274,21 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private sealed class JpSource {
         abstract val displayName: String
-        data class Folder(val mokuro: DocumentFile, val siblings: Array<DocumentFile>) : JpSource() {
-            override val displayName get() = mokuro.name?.substringBeforeLast('.') ?: "Volume"
+        /**
+         * [sourceName] is the folder or .mokuro filename (without extension) used for display.
+         * For subdirectory volumes the *directory* name gives a better label than the mokuro
+         * filename, so callers pass the directory name where available.
+         */
+        data class Folder(
+            val mokuro: DocumentFile,
+            val siblings: Array<DocumentFile>,
+            val sourceName: String = mokuro.name?.substringBeforeLast('.') ?: "Volume"
+        ) : JpSource() {
+            override val displayName get() = NameParser.prettify(sourceName)
         }
         data class Zip(val file: DocumentFile) : JpSource() {
-            override val displayName get() = file.name?.substringBeforeLast('.') ?: "Archive"
+            override val displayName get() =
+                NameParser.prettify(file.name?.substringBeforeLast('.') ?: "Archive")
         }
     }
 
@@ -303,7 +314,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     val sub = child.listFiles()
                     val mokuro = sub.firstOrNull { it.isMokuroFile() }
                     when {
-                        mokuro != null            -> jpSources.add(JpSource.Folder(mokuro, sub))
+                        mokuro != null               ->
+                            jpSources.add(JpSource.Folder(mokuro, sub, child.name ?: "Volume"))
                         sub.any { it.isImageFile() } -> enSources.add(child)
                     }
                 }
@@ -341,8 +353,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             if (allPages.isNotEmpty()) {
-                val title = if (names.size == 1) names[0]
-                            else "${names.first()} (+${names.size - 1} more)"
+                val title = if (names.size == 1) NameParser.prettify(names[0])
+                            else "${NameParser.parse(names.first()).title} (+${names.size - 1} more)"
                 saveEnVolume(ctx, enId, title, allPages)
             } else null
         } else null
@@ -414,9 +426,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                     performImport(enSource) { c -> listOf(importFromSource(c, sources[0])) }
                 }
                 else -> {
-                    _pendingMultiSelectSources = sources
+                    // Sort by parsed series title then volume number so same-series
+                    // volumes appear together in the dialog
+                    val sorted = sources.sortedBy { NameParser.sortKey(it.displayName) }
+                    _pendingMultiSelectSources = sorted
                     _pendingEnSource = enSource
-                    multiSelectPrompt.value = sources.map { it.displayName }
+                    multiSelectPrompt.value = sorted.map { it.displayName }
                     isLoading.value = false
                 }
             }
@@ -464,11 +479,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         children.filter { it.isMokuroFile() }.sortedBy { it.name }
             .forEach { m -> sources.add(JpSource.Folder(m, children)) }
 
-        // Subdirs that each contain a .mokuro
+        // Subdirs that each contain a .mokuro — use dir name for a better display label
         children.filter { it.isDirectory }.sortedBy { it.name }.forEach { subdir ->
             val sub = subdir.listFiles()
             val mokuro = sub.firstOrNull { it.isMokuroFile() }
-            if (mokuro != null) sources.add(JpSource.Folder(mokuro, sub))
+            if (mokuro != null) sources.add(JpSource.Folder(mokuro, sub, subdir.name ?: "Volume"))
         }
 
         // Zip/CBZ files classified as JP (reads only entry names, no image decoding)
@@ -666,12 +681,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             page.copy(imgFilePath = storedPath)
         }
 
+        // Fall back to parsing the mokuro/folder filename if metadata is empty
+        val nameHint = if (parsed.title.isBlank() || parsed.volume.isBlank()) {
+            NameParser.parse(mokuroFile.name?.substringBeforeLast('.') ?: "")
+        } else null
+        val finalTitle  = parsed.title.ifBlank  { nameHint?.title   ?: "Unknown" }
+        val finalVolume = parsed.volume.ifBlank { nameHint?.volume  ?: nameHint?.chapter ?: "" }
+
         val pagesJson = gson.toJson(pages)
-        db.volumeDao().insert(Volume(id, parsed.title, parsed.volume, pagesJson, false))
+        db.volumeDao().insert(Volume(id, finalTitle, finalVolume, pagesJson, false))
         db.metaDao().insert(VolumeMeta(id))
 
         return VolumeListItem(
-            id = id, title = parsed.title, volume = parsed.volume,
+            id = id, title = finalTitle, volume = finalVolume,
             coverPath = pages.firstOrNull()?.imgFilePath,
             pageCount = pages.size, lastPage = 0,
             bookmarks = emptyList(), isEnglish = false,
@@ -732,12 +754,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             page.copy(imgFilePath = storedPath)
         }
 
+        // Fall back to parsing the zip filename if mokuro metadata is empty
+        val zipName = DocumentFile.fromSingleUri(getApplication(), zipUri)
+            ?.name?.substringBeforeLast('.') ?: ""
+        val nameHint = if (zipName.isNotBlank()) NameParser.parse(zipName) else null
+        val finalTitle  = parsed.title.ifBlank  { nameHint?.title   ?: "Unknown" }
+        val finalVolume = parsed.volume.ifBlank { nameHint?.volume  ?: nameHint?.chapter ?: "" }
+
         val pagesJson = gson.toJson(pages)
-        db.volumeDao().insert(Volume(id, parsed.title, parsed.volume, pagesJson, false))
+        db.volumeDao().insert(Volume(id, finalTitle, finalVolume, pagesJson, false))
         db.metaDao().insert(VolumeMeta(id))
 
         return VolumeListItem(
-            id = id, title = parsed.title, volume = parsed.volume,
+            id = id, title = finalTitle, volume = finalVolume,
             coverPath = pages.firstOrNull()?.imgFilePath,
             pageCount = pages.size, lastPage = 0,
             bookmarks = emptyList(), isEnglish = false,
@@ -786,8 +815,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
         if (allPages.isEmpty()) throw Exception("No image files found in EN folder")
 
-        val title = if (chapterNames.size == 1) chapterNames[0]
-                    else "${chapterNames.first()} (+${chapterNames.size - 1} more)"
+        val title = if (chapterNames.size == 1)
+            NameParser.prettify(chapterNames[0])
+        else
+            "${NameParser.parse(chapterNames.first()).title} (+${chapterNames.size - 1} more)"
         return saveEnVolume(ctx, id, title, allPages)
     }
 
@@ -797,9 +828,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val allPages = mutableListOf<MangaPage>()
         readImagesFromZip(ctx, id, zipUri, allPages, 0)
         if (allPages.isEmpty()) throw Exception("No image files found in ZIP")
-        val title = DocumentFile.fromSingleUri(ctx, zipUri)?.name
+        val rawName = DocumentFile.fromSingleUri(ctx, zipUri)?.name
             ?.substringBeforeLast('.') ?: "EN Chapter"
-        return saveEnVolume(ctx, id, title, allPages)
+        return saveEnVolume(ctx, id, NameParser.prettify(rawName), allPages)
     }
 
     /** Stream images from a zip URI into [pages]; returns the updated global index. */
