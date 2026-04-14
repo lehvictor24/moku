@@ -9,11 +9,13 @@ import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.mokuro.reader.R
 import com.mokuro.reader.databinding.BottomSheetDictBinding
 import com.mokuro.reader.model.DictEntry
+import com.mokuro.reader.util.AnkiManager
 import com.mokuro.reader.util.Dictionary
 
 class DictSheet : BottomSheetDialogFragment() {
@@ -21,6 +23,7 @@ class DictSheet : BottomSheetDialogFragment() {
     private var _binding: BottomSheetDictBinding? = null
     private val binding get() = _binding!!
     private var blockText: String = ""
+    private var currentEntry: DictEntry? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = BottomSheetDictBinding.inflate(inflater, container, false)
@@ -31,9 +34,10 @@ class DictSheet : BottomSheetDialogFragment() {
         super.onViewCreated(view, savedInstanceState)
         blockText = arguments?.getString(ARG_TEXT) ?: ""
         renderClickableText(blockText)
+
+        binding.btnAddAnki.setOnClickListener { toggleAnki() }
     }
 
-    // Render tokenized text with clickable spans for dictionary words
     private fun renderClickableText(text: String) {
         val accentColor = ContextCompat.getColor(requireContext(), R.color.accent)
         val tokens = Dictionary.tokenize(text)
@@ -65,6 +69,7 @@ class DictSheet : BottomSheetDialogFragment() {
     }
 
     private fun showEntry(entry: DictEntry) {
+        currentEntry = entry
         binding.dictCard.visibility = View.VISIBLE
         binding.tvDictWord.text    = entry.word
         binding.tvDictReading.text = "【${entry.reading}】"
@@ -78,6 +83,27 @@ class DictSheet : BottomSheetDialogFragment() {
             "[${m.pos}]  ${m.en.take(4).joinToString("; ")}"
         }
         binding.tvMeanings.text = meaningsText
+
+        updateAnkiButton(entry.word)
+    }
+
+    private fun updateAnkiButton(word: String) {
+        val inDeck = AnkiManager.hasCard(requireContext(), word)
+        binding.btnAddAnki.text = if (inDeck) "✓ In Anki deck" else "+ Add to Anki"
+    }
+
+    private fun toggleAnki() {
+        val entry = currentEntry ?: return
+        val ctx = requireContext()
+        if (AnkiManager.hasCard(ctx, entry.word)) {
+            AnkiManager.removeCard(ctx, entry.word)
+            binding.btnAddAnki.text = "+ Add to Anki"
+            Toast.makeText(ctx, "Removed from Anki deck", Toast.LENGTH_SHORT).show()
+        } else {
+            AnkiManager.addCard(ctx, entry)
+            binding.btnAddAnki.text = "✓ In Anki deck"
+            Toast.makeText(ctx, "Added to Anki deck", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onDestroyView() {

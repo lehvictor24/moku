@@ -15,4 +15,7 @@ interface MetaDao {
 
     @Query("DELETE FROM meta WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM meta")
+    suspend fun deleteAll()
 }

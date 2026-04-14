@@ -121,7 +121,20 @@
                 android:layout_height="wrap_content"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp"
-                android:lineSpacingExtra="4dp" />
+                android:lineSpacingExtra="4dp"
+                android:layout_marginBottom="12dp" />
+
+            <!-- Anki button -->
+            <TextView
+                android:id="@+id/btn_add_anki"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="+ Add to Anki"
+                android:textSize="12sp"
+                android:textColor="@color/accent3"
+                android:paddingHorizontal="10dp"
+                android:paddingVertical="5dp"
+                android:background="@drawable/bg_compact_button" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>
